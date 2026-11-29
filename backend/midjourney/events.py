@@ -214,12 +214,16 @@ def _parse_mj_message(msg: dict, is_update: bool) -> list[Event]:
     if progress or waiting:
         preview = attachments[0]["url"] if attachments else None
         percent = int(progress.group(1)) if progress else 0
+        if not mj_job_id and attachments:
+            # queued jobs and slash commands lack the cancel button; previews are named <uuid>_grid_0.webp
+            found = _UUID_RE.search(attachments[0].get("filename", ""))
+            mj_job_id = found.group(0) if found else None
         return [JobProgress(interaction_id, message_id, mj_job_id, percent, preview, prompt)]
 
     if attachments and not (msg.get("flags", 0) & EPHEMERAL):
         if not mj_job_id:
-            link = _JOB_LINK_RE.search(content)
-            mj_job_id = link.group(1) if link else None
+            link = _JOB_LINK_RE.search(content) or _UUID_RE.search(attachments[0].get("filename", ""))
+            mj_job_id = link.group(link.lastindex or 0) if link else None
         if mj_job_id:
             att = attachments[0]
             return [

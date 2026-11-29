@@ -1,0 +1,159 @@
+import io
+import json
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
+from django.test import Client
+from PIL import Image as PILImage
+
+from accounts.models import Preset, UserSettings
+from studio.models import Image, Job
+
+GRID_COMPONENTS = [{"type": 1, "components": [
+    {"type": 2, "style": 2, "label": "U1", "custom_id": "MJ::JOB::upsample::1::abc"},
+    {"type": 2, "style": 2, "label": "V1", "custom_id": "MJ::JOB::variation::1::abc"},
+    {"type": 2, "style": 2, "custom_id": "MJ::Inpaint::1::abc::SOLO"},
+    {"type": 2, "style": 2, "custom_id": "MJ::CustomZoom::abc"},
+]}]
+
+
+@pytest.fixture(autouse=True)
+def media(settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+
+
+def png() -> bytes:
+    buf = io.BytesIO()
+    PILImage.new("RGB", (32, 32), "blue").save(buf, "PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture
+def anna(db):
+    return User.objects.create_user("anna", password="pw-anna")
+
+
+@pytest.fixture
+def ben(db):
+    return User.objects.create_user("ben", password="pw-ben")
+
+
+def logged_in(user, csrf=False) -> Client:
+    client = Client(enforce_csrf_checks=csrf)
+    client.force_login(user)
+    return client
+
+
+def post(client, url, data):
+    return client.post(url, json.dumps(data), content_type="application/json")
+
+
+def make_image(user, components=GRID_COMPONENTS) -> Image:
+    job = Job.objects.create(user=user, kind=Job.Kind.IMAGINE, status=Job.Status.COMPLETED, prompt_final="cat --v 7")
+    image = Image(user=user, job=job, kind="grid", width=32, height=32, mj_job_id="abc",
+                  discord_message_id="m1", components=components, prompt_final="cat --v 7")
+    image.file.save("original.webp", ContentFile(png()), save=False)
+    image.thumbnail.save("thumb.webp", ContentFile(png()), save=False)
+    image.save()
+    return image
+
+
+def test_login_logout_flow(anna):
+    client = Client()
+    assert client.get("/api/auth/me").status_code == 401
+    assert post(client, "/api/auth/login", {"username": "anna", "password": "wrong"}).status_code == 401
+    res = post(client, "/api/auth/login", {"username": "anna", "password": "pw-anna"})
+    assert res.status_code == 200 and res.json()["username"] == "anna"
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_csrf_enforced_for_session_auth(anna):
+    client = logged_in(anna, csrf=True)
+    assert post(client, "/api/jobs/shorten", {"text": "x"}).status_code == 403
+    token = client.get("/api/auth/csrf").json()["csrftoken"]
+    res = client.post("/api/jobs/shorten", json.dumps({"text": "x"}), content_type="application/json",
+                      HTTP_X_CSRFTOKEN=token)
+    assert res.status_code == 200
+
+
+def test_imagine_applies_defaults_presets_and_suffix(anna):
+    s = UserSettings.for_user(anna)
+    s.defaults, s.suffix = {"version": "7", "ar": "3:2", "stylize": 0}, "--cyber"
+    s.save()
+    Preset.objects.create(user=anna, name="cyber", params="--chaos 20")
+    client = logged_in(anna)
+
+    preview = post(client, "/api/prompt/preview", {"text": "a petite cat", "params": {"ar": "16:9"}}).json()
+    assert preview["prompt"] == "a petite cat --v 7 --ar 16:9 --stylize 0 --chaos 20"
+    assert preview["warnings"]
+
+    res = post(client, "/api/jobs/imagine", {"text": "a cat", "params": {"mode": "fast"}})
+    assert res.status_code == 200, res.content
+    job = Job.objects.get(pk=res.json()["id"])
+    assert job.status == Job.Status.QUEUED
+    assert job.params == {"version": "7", "ar": "3:2", "stylize": 0, "mode": "fast"}
+
+
+def test_imagine_rejects_invalid_and_turbo(anna):
+    client = logged_in(anna)
+    assert post(client, "/api/jobs/imagine", {"text": "x", "params": {"stylize": 5000}}).status_code == 422
+    assert post(client, "/api/jobs/imagine", {"text": "x", "params": {"mode": "turbo"}}).status_code == 403
+
+
+def test_assets_and_image_prompts_are_user_scoped(anna, ben):
+    a, b = logged_in(anna), logged_in(ben)
+    asset = a.post("/api/assets", {"file": ContentFile(png(), name="x.png")}).json()
+    assert asset["url"].startswith(f"/media/u{anna.pk}/assets/")
+    assert post(b, "/api/jobs/imagine", {"text": "x", "image_asset_ids": [asset["id"]]}).status_code == 404
+    res = post(a, "/api/jobs/imagine", {"text": "x", "image_asset_ids": [asset["id"]], "sref_asset_ids": [asset["id"]]})
+    assert "<image1> x" in res.json()["prompt_final"] and "--sref <sref1>" in res.json()["prompt_final"]
+    assert a.get(asset["url"]).status_code == 200
+    assert b.get(asset["url"]).status_code == 404
+
+
+def test_images_only_visible_to_owner(anna, ben):
+    image = make_image(anna)
+    assert logged_in(ben).get(f"/api/images/{image.pk}").status_code == 404
+    assert logged_in(ben).get("/api/images").json()["count"] == 0
+    detail = logged_in(anna).get(f"/api/images/{image.pk}").json()
+    assert [a["label"] for a in detail["actions"]] == ["U1", "V1", "Variieren (Bereich)", "Eigener Zoom"]
+
+
+def test_actions(anna):
+    image = make_image(anna)
+    client = logged_in(anna)
+    url = f"/api/images/{image.pk}/actions"
+    assert post(client, url, {"custom_id": "MJ::JOB::upsample::2::abc"}).status_code == 422  # not on message
+    assert post(client, url, {"custom_id": "MJ::Inpaint::1::abc::SOLO"}).status_code == 422  # phase 3
+    assert post(client, url, {"custom_id": "MJ::CustomZoom::abc"}).status_code == 422  # needs prompt
+    assert post(client, url, {"custom_id": "MJ::CustomZoom::abc", "remix_prompt": "cat --zoom 3"}).status_code == 422
+    res = post(client, url, {"custom_id": "MJ::JOB::variation::1::abc", "remix_prompt": "  "})
+    job = Job.objects.get(pk=res.json()["id"])
+    assert job.parent == image and job.remix_prompt is None and job.action_label == "V1"
+    assert job.prompt_final == "cat --v 7"
+
+
+def test_trash_and_restore(anna):
+    image = make_image(anna)
+    client = logged_in(anna)
+    client.delete(f"/api/images/{image.pk}")
+    assert client.get("/api/images").json()["count"] == 0
+    assert client.get("/api/images?trash=true").json()["count"] == 1
+    post(client, f"/api/images/{image.pk}/restore", {})
+    assert client.get("/api/images?search=cat").json()["count"] == 1
+
+
+def test_cancel_only_queued(anna):
+    client = logged_in(anna)
+    job = post(client, "/api/jobs/shorten", {"text": "x"}).json()
+    assert post(client, f"/api/jobs/{job['id']}/cancel", {}).json()["status"] == "cancelled"
+    assert post(client, f"/api/jobs/{job['id']}/cancel", {}).status_code == 409
+    assert post(client, f"/api/jobs/{job['id']}/retry", {}).json()["status"] == "queued"
+
+
+def test_info_refresh_creates_single_job(anna):
+    client = logged_in(anna)
+    post(client, "/api/info/refresh", {})
+    post(client, "/api/info/refresh", {})
+    assert Job.objects.filter(kind="info").count() == 1

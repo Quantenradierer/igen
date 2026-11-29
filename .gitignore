@@ -8,3 +8,4 @@ dist/
 media/
 *.sqlite3
 .idea/
+*.sqlite3-*

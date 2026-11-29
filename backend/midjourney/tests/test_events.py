@@ -93,3 +93,11 @@ def test_deleted_progress_message(session1):
 def test_other_channels_ignored(session1):
     other = [dict(d, d={**d["d"], "channel_id": "1"}) for d in session1 if d["t"].startswith("MESSAGE")]
     assert parse_all(other) == []
+
+
+def test_job_id_from_preview_filename_for_slash_and_queued_jobs(session1, session2):
+    events = parse_all(session1 + session2)
+    imagine = [e for e in by_type(events, ev.JobProgress) if e.interaction_id == "1576642540889841716" and e.preview_url]
+    assert imagine and imagine[0].mj_job_id == "bc197c7c-3854-4be6-941a-cf1981f29b13"
+    queued_zoom = [e for e in by_type(events, ev.JobProgress) if e.message_id == "1576640064388079778" and e.preview_url]
+    assert queued_zoom[0].mj_job_id == "ed98f74e-9cf4-44d3-b744-05cb99e91b60"

@@ -232,3 +232,9 @@ def test_vary_region_needs_a_sensible_mask(anna):
     assert job.mask.name.startswith(f"u{anna.pk}/masks/") and job.remix_prompt == "cat with a hat"
     retried = post(client, f"/api/jobs/{job.pk}/cancel", {}) and post(client, f"/api/jobs/{job.pk}/retry", {}).json()
     assert Job.objects.get(pk=retried["id"]).mask.name == job.mask.name
+
+
+def test_uploaded_asset_reports_dimensions(anna):
+    client = logged_in(anna)
+    asset = client.post("/api/assets", {"file": ContentFile(png(), name="a.png")}).json()
+    assert (asset["width"], asset["height"]) == (32, 32)

@@ -36,3 +36,19 @@ Runtime limits (concurrency, timeout) are under *Constance* in admin.
 cd backend && uv run pytest       # replays recorded Discord sessions, no network
 cd frontend && npx vitest run
 ```
+
+## Deployment (Docker)
+
+```bash
+cp deploy/env.example .env      # fill in secrets, hosts, MJ_DISCORD_TOKEN, MJ_SERVER_ID, OPENAI_API_KEY
+docker compose up -d --build
+docker compose run --rm web python manage.py createsuperuser
+```
+
+Services: `db` (Postgres 17), `web` (gunicorn; runs migrations + collectstatic on start),
+`worker` (the single Discord connection — never scale it), `nginx` (PWA, proxy, protected media
+via `X-Accel-Redirect`). nginx listens on `IGEN_PORT` (default 8080) without TLS: put your
+existing reverse proxy (Caddy/Traefik/nginx) in front, forward `X-Forwarded-Proto`, and let it
+handle HTTPS redirect and HSTS. Volumes: `db`, `media` (all images), `static`.
+
+Back up the `db` and `media` volumes together. Update with `git pull && docker compose up -d --build`.

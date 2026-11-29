@@ -91,7 +91,7 @@ awaiting_modal: action needs a modal (remix / custom zoom / vary region) – wor
   - action → `POST /interactions` (type 3) with `message_id`, `custom_id`, `message_flags`;
   - modal (`INTERACTION_MODAL_CREATE` from gateway) → modal submit (type 5) with remix
     prompt / custom zoom value;
-  - vary region → MJ inpaint iframe submit (to be researched before Phase 3).
+  - vary region → iframe modal → editor backend `submit-job/<code>` (see protocol notes).
 - Ingesting: `INTERACTION_SUCCESS/FAILURE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE` (progress % and
   preview image), MJ error embeds. Final message → download attachment, convert to WebP
   (lossless original, q80 thumbnail/quadrants), store components, mark completed.
@@ -145,7 +145,10 @@ PWA: installable, offline shell only, no push. All UI strings in `src/i18n/de.ts
 3. **Vary Region** editor (rectangle, lasso, undo, touch, prompt). *Done:* `RegionEditor`
    (pointer events, works with touch), mask validated server-side (0.5–95 % coverage), worker
    submits via the editor backend (see protocol notes).
-4. **Docker** (backend, worker, frontend/nginx, Postgres, media volume).
+4. **Docker** (backend, worker, frontend/nginx, Postgres, media volume). *Done:*
+   `docker-compose.yml`, `backend/Dockerfile` (uv, gunicorn), `frontend/Dockerfile` (build → nginx),
+   `deploy/env.example`; nginx resolves `web` per request so redeploys don't strand it.
+   Smoke-tested with Podman (login, upload, X-Accel media, admin static, SPA, cache headers).
 
 ## 8a. Protocol facts (captured 2026-11-29, see `docs/protocol/discord-mj.md`)
 

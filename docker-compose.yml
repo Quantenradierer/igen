@@ -1,0 +1,71 @@
+# igen production stack. Configure via .env next to this file (see deploy/env.example).
+# Exposes nginx on ${IGEN_PORT:-8080}; put your TLS reverse proxy in front of it.
+
+x-backend: &backend
+  build: ./backend
+  image: igen-backend
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://igen:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/igen
+    MEDIA_ACCEL_PREFIX: /protected-media/
+    BEHIND_PROXY: "true"
+  volumes:
+    - media:/data/media
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: igen
+      POSTGRES_USER: igen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U igen -d igen"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    <<: *backend
+    volumes:
+      - media:/data/media
+      - static:/data/static
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8000/api/auth/csrf', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # The only process that talks to Discord. Run exactly one.
+  worker:
+    <<: *backend
+    command: ["python", "manage.py", "mj_worker"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+  nginx:
+    build: ./frontend
+    image: igen-frontend
+    restart: unless-stopped
+    ports:
+      - "${IGEN_PORT:-8080}:80"
+    volumes:
+      - media:/data/media:ro
+      - static:/data/static:ro
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  db:
+  media:
+  static:

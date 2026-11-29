@@ -30,7 +30,7 @@ class Asset(models.Model):
         URL = "url", "Externe URL"
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="assets")
-    file = models.ImageField(upload_to=asset_path, width_field="width", height_field="height")
+    file = models.ImageField(upload_to=asset_path)  # width/height set on save (Django cannot size WebP)
     width = models.PositiveIntegerField(null=True)
     height = models.PositiveIntegerField(null=True)
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.UPLOAD)

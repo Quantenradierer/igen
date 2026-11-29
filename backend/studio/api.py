@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import ipaddress
 import re
 import socket
@@ -17,6 +18,7 @@ from ninja import File, Router, Schema
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 from ninja.pagination import PageNumberPagination, paginate
+from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 
 import llm
@@ -202,7 +204,9 @@ def _store_asset(user, data: bytes, **fields) -> Asset:
         webp = media.normalize_upload(data)
     except (UnidentifiedImageError, OSError):
         raise HttpError(422, "Datei ist kein gültiges Bild")
-    asset = Asset(user=user, **fields)
+    with PILImage.open(io.BytesIO(webp)) as img:
+        width, height = img.size
+    asset = Asset(user=user, width=width, height=height, **fields)
     asset.file.save("asset.webp", ContentFile(webp), save=False)
     asset.save()
     return asset

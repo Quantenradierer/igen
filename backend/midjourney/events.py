@@ -84,6 +84,7 @@ class JobResult:
     prompt: str
     reference_message_id: str | None
     is_update: bool
+    interaction_id: str | None = None  # set when the result answers our slash command directly (/show)
 
 
 @dataclass(frozen=True)
@@ -92,7 +93,7 @@ class TextResult:
 
     interaction_id: str | None
     message_id: str
-    kind: str  # describe | shorten | info | other
+    kind: str  # describe | shorten | info | personalize
     title: str
     description: str
     image_url: str | None
@@ -143,6 +144,24 @@ def extract_prompt(content: str) -> str:
     return re.sub(r"<(https?://[^>]+)>", r"\1", match.group(1)).strip()
 
 
+_KEYCAP_RE = re.compile(r"(?:^|\n)\s*([1-9])\ufe0f?\u20e3\s*")
+
+
+def text_options(kind: str, description: str) -> list[str]:
+    """The numbered prompts of a /describe or /shorten answer, in order."""
+    if kind == "shorten":
+        description = description.split("## Shortened prompts", 1)[-1]
+    elif kind != "describe":
+        return []
+    parts = _KEYCAP_RE.split(description)
+    # parts = [preamble, "1", text, "2", text, ...]
+    return [" ".join(text.split()) for text in parts[2::2] if text.strip()]
+
+
+# Slash commands whose answer is plain (ephemeral) message text.
+_PLAIN_TEXT_COMMANDS = {"list_personalize_codes": "personalize"}
+
+
 def parse(dispatch: dict, channel_id: str) -> list[Event]:
     """Return zero or more events for one gateway dispatch (op 0)."""
     kind = dispatch.get("t") or ""
@@ -187,6 +206,13 @@ def _parse_mj_message(msg: dict, is_update: bool) -> list[Event]:
     embed = embeds[0] if embeds else None
     title = (embed or {}).get("title") or ""
     description = (embed or {}).get("description") or ""
+
+    command = (msg.get("interaction_metadata") or {}).get("name")
+    if command in _PLAIN_TEXT_COMMANDS:
+        text = content or description
+        if not text:  # "thinking…" placeholder (flags 128)
+            return []
+        return [TextResult(interaction_id, message_id, _PLAIN_TEXT_COMMANDS[command], title, text, None, components)]
 
     if embed and title == "Job Queued":
         return [JobQueued(interaction_id, message_id, mj_job_id)]
@@ -238,6 +264,7 @@ def _parse_mj_message(msg: dict, is_update: bool) -> list[Event]:
                     prompt=prompt,
                     reference_message_id=(msg.get("message_reference") or {}).get("message_id"),
                     is_update=is_update,
+                    interaction_id=interaction_id,
                 )
             ]
     return []

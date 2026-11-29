@@ -16,13 +16,18 @@ export default function InfoPage() {
   const info = useQuery({
     queryKey: ['info'],
     queryFn: api.info,
-    refetchInterval: (q) => (q.state.data?.refreshing ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.refreshing || q.state.data?.personalize_refreshing ? 2000 : false),
   })
   const refresh = useMutation({
     mutationFn: api.refreshInfo,
     onSuccess: (data) => { qc.setQueryData(['info'], data); qc.invalidateQueries({ queryKey: ['jobs'] }) },
   })
+  const personalize = useMutation({
+    mutationFn: api.refreshPersonalize,
+    onSuccess: (data) => { qc.setQueryData(['info'], data); qc.invalidateQueries({ queryKey: ['jobs'] }) },
+  })
   const data = info.data
+  const personalizeBusy = personalize.isPending || data?.personalize_refreshing
   const busy = refresh.isPending || data?.refreshing
 
   return (
@@ -52,6 +57,25 @@ export default function InfoPage() {
           <p className="text-sm text-muted">{t.info.never}</p>
         )}
         {refresh.error && <p className="mt-2 text-sm text-red-400">{refresh.error.message}</p>}
+      </div>
+      <div className="card">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-semibold">{t.info.personalize}</h2>
+          <button className="btn" disabled={personalizeBusy} onClick={() => personalize.mutate()}>
+            {personalizeBusy ? t.info.refreshing : t.info.personalizeLoad}
+          </button>
+        </div>
+        {data?.personalize_text ? (
+          <>
+            <p className="text-sm whitespace-pre-wrap">{data.personalize_text}</p>
+            <p className="mt-2 text-xs text-muted">
+              {t.info.fetched}: {new Date(data.personalize_fetched_at!).toLocaleString('de-DE')} · {t.info.personalizeHint}
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-muted">{t.info.never}</p>
+        )}
+        {personalize.error && <p className="mt-2 text-sm text-red-400">{personalize.error.message}</p>}
       </div>
       {data && <p className="text-sm text-muted">igen: {t.info.queue(data.active_jobs, data.queued_jobs)}</p>}
     </div>

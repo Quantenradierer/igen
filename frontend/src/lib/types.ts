@@ -38,7 +38,7 @@ export type JobStatus = 'queued' | 'submitting' | 'submitted' | 'running' | 'com
 
 export type Job = {
   id: number
-  kind: 'imagine' | 'blend' | 'describe' | 'shorten' | 'action' | 'info'
+  kind: 'imagine' | 'blend' | 'describe' | 'shorten' | 'action' | 'info' | 'show' | 'personalize'
   status: JobStatus
   status_label: string
   progress: number
@@ -49,12 +49,21 @@ export type Job = {
   action_label: string
   parent_image_id: number | null
   image_ids: number[]
-  text_result: { kind: string; title: string; description: string } | null
+  text_result: TextResult | null
   error_title: string
   error_message: string
   queue_position: number | null
   created_at: string
   finished_at: string | null
+}
+
+export type TextResult = {
+  kind: 'describe' | 'shorten' | 'info' | 'personalize' | 'show'
+  title?: string
+  description?: string
+  options?: string[]
+  image_url?: string | null
+  image_id?: number
 }
 
 export type ImageItem = {
@@ -102,9 +111,15 @@ export type Info = {
   text: string | null
   fetched_at: string | null
   refreshing: boolean
+  personalize_text: string | null
+  personalize_fetched_at: string | null
+  personalize_refreshing: boolean
   active_jobs: number
   queued_jobs: number
 }
 
 export const OPEN_STATUSES: JobStatus[] = ['queued', 'submitting', 'submitted', 'running']
 export const isOpen = (job: Job) => OPEN_STATUSES.includes(job.status)
+
+/** The image a finished job produced (or refreshed, for /show). */
+export const jobImageId = (job: Job): number | undefined => job.image_ids[0] ?? job.text_result?.image_id

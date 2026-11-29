@@ -34,6 +34,7 @@ _RULES: list[tuple[re.Pattern, dict]] = [
     (re.compile(r"^MJ::Inpaint::"), {"label": "Variieren (Bereich)", "group": "vary", "available": False}),
     (re.compile(r"^MJ::Outpaint::50::"), {"label": "Herauszoomen 2x", "group": "zoom"}),
     (re.compile(r"^MJ::Outpaint::75::"), {"label": "Herauszoomen 1,5x", "group": "zoom"}),
+    (re.compile(r"^MJ::Outpaint::100::"), {"label": "Quadratisch machen", "group": "zoom"}),
     (re.compile(r"^MJ::CustomZoom::"), {"label": "Eigener Zoom", "group": "zoom", "needs_input": True}),
     (re.compile(r"^MJ::JOB::pan_left::"), {"label": "⬅️", "group": "pan", "remix": True}),
     (re.compile(r"^MJ::JOB::pan_right::"), {"label": "➡️", "group": "pan", "remix": True}),

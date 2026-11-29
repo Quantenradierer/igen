@@ -106,7 +106,9 @@ export const api = {
   blend: (asset_ids: number[], ar?: string) => post<Job>('/jobs/blend', { asset_ids, ar }),
   describe: (asset_id: number) => post<Job>('/jobs/describe', { asset_id }),
   shorten: (text: string) => post<Job>('/jobs/shorten', { text }),
-  jobs: (active = false) => get<Job[]>(`/jobs${query({ active })}`),
+  show: (body: { mj_job_id?: string; image_id?: number }) => post<Job>('/jobs/show', body),
+  jobs: (active = false, kind?: Job['kind'], limit?: number) => get<Job[]>(`/jobs${query({ active, kind, limit })}`),
+  job: (id: number) => get<Job>(`/jobs/${id}`),
   cancelJob: (id: number) => post<Job>(`/jobs/${id}/cancel`),
   retryJob: (id: number) => post<Job>(`/jobs/${id}/retry`),
 
@@ -115,9 +117,12 @@ export const api = {
   setFavorite: (id: number, favorite: boolean) => request<ImageDetail>('PATCH', `/images/${id}`, { favorite }),
   trash: (id: number) => request('DELETE', `/images/${id}`),
   restore: (id: number) => post<ImageDetail>(`/images/${id}/restore`),
+  deleteForever: (id: number) => request('DELETE', `/images/${id}/permanent`),
+  emptyTrash: () => post<{ deleted: number }>('/trash/empty'),
   action: (id: number, custom_id: string, remix_prompt?: string | null) =>
     post<Job>(`/images/${id}/actions`, { custom_id, remix_prompt }),
 
   info: () => get<Info>('/info'),
   refreshInfo: () => post<Info>('/info/refresh'),
+  refreshPersonalize: () => post<Info>('/info/personalize'),
 }

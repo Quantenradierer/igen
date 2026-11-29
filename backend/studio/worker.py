@@ -18,7 +18,7 @@ from midjourney.gateway import Gateway
 from midjourney.prompt import PromptError
 from midjourney.rest import USER_AGENT, DiscordClient, DiscordError, make_nonce
 
-from . import ingest, queue
+from . import cleanup, ingest, queue
 from .models import Asset, Job, JobAsset
 from .prompting import final_prompt
 
@@ -96,7 +96,7 @@ class Worker:
     # --- outgoing --------------------------------------------------------------
 
     async def scheduler(self) -> None:
-        last_expiry = 0.0
+        last_expiry = last_purge = 0.0
         loop = asyncio.get_running_loop()
         while True:
             await self.gateway.ready.wait()
@@ -109,6 +109,11 @@ class Worker:
                 if expired:
                     log.info("expired %d stale jobs", expired)
                 last_expiry = loop.time()
+            if loop.time() - last_purge > 3600:
+                purged = await db(cleanup.purge_trash)()
+                if purged:
+                    log.info("purged %d images from the trash", purged)
+                last_purge = loop.time()
             await asyncio.sleep(1)
 
     async def submit(self, job_id: int) -> None:
@@ -162,6 +167,14 @@ class Worker:
         elif job.kind == K.INFO:
             await db(_set_nonce)(job_id, nonce)
             await self.client.slash(session, nonce, "info", [])
+
+        elif job.kind == K.SHOW:
+            await db(_set_nonce)(job_id, nonce)
+            await self.client.slash(session, nonce, "show", [{"type": 3, "name": "job_id", "value": job.mj_job_id}])
+
+        elif job.kind == K.PERSONALIZE:
+            await db(_set_nonce)(job_id, nonce)
+            await self.client.slash(session, nonce, "list_personalize_codes", [])
 
     async def _asset_url(self, asset: Asset) -> str:
         """Discord CDN URL for an asset, re-posted when the signed URL is about to expire."""

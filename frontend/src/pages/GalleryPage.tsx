@@ -21,6 +21,10 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
     mutationFn: api.restore,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['images'] }),
   })
+  const empty = useMutation({
+    mutationFn: api.emptyTrash,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['images'] }),
+  })
   const images = query.data?.pages.flatMap((p) => p.items) ?? []
   const set = (patch: ImageFilters) => setFilters({ ...filters, ...patch })
 
@@ -29,7 +33,14 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
       {trash ? (
         <div className="flex items-center justify-between">
           <h1 className="text-lg font-semibold">{t.nav.trash}</h1>
-          <span className="text-xs text-muted">{t.trash.hint}</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-muted">{t.trash.hint}</span>
+            {images.length > 0 && (
+              <button className="btn btn-sm text-red-300" disabled={empty.isPending} onClick={() => confirm(t.trash.confirmEmpty) && empty.mutate()}>
+                {t.trash.emptyNow}
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">

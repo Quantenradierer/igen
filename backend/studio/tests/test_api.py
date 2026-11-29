@@ -157,3 +157,53 @@ def test_info_refresh_creates_single_job(anna):
     post(client, "/api/info/refresh", {})
     post(client, "/api/info/refresh", {})
     assert Job.objects.filter(kind="info").count() == 1
+
+
+def test_show_job_validation_and_ownership(anna, ben):
+    image = make_image(anna)
+    client = logged_in(anna)
+    assert post(client, "/api/jobs/show", {"mj_job_id": "kein job"}).status_code == 422
+    uuid = "e3d769a6-4e39-49c8-a388-45967928885b"
+    res = post(client, "/api/jobs/show", {"mj_job_id": f"https://www.midjourney.com/jobs/{uuid}?index=0"})
+    assert res.json()["kind"] == "show" and Job.objects.get(pk=res.json()["id"]).mj_job_id == uuid
+    assert post(client, "/api/jobs/show", {"mj_job_id": uuid}).status_code == 409  # already loading
+    assert post(client, "/api/jobs/show", {"image_id": image.pk}).status_code == 200
+    Image.objects.filter(pk=image.pk).update(mj_job_id="0d0f8a8c-0000-4000-8000-000000000000")
+    assert post(logged_in(ben), "/api/jobs/show", {"mj_job_id": "0d0f8a8c-0000-4000-8000-000000000000"}).status_code == 403
+    assert post(logged_in(ben), "/api/jobs/show", {"image_id": image.pk}).status_code == 404
+
+
+def test_blend_only_allows_mj_dimensions(anna):
+    client = logged_in(anna)
+    ids = [client.post("/api/assets", {"file": ContentFile(png(), name=f"{i}.png")}).json()["id"] for i in range(2)]
+    assert post(client, "/api/jobs/blend", {"asset_ids": ids, "ar": "16:9"}).status_code == 422
+    assert post(client, "/api/jobs/blend", {"asset_ids": ids[:1]}).status_code == 422
+    assert post(client, "/api/jobs/blend", {"asset_ids": ids, "ar": "3:2"}).json()["kind"] == "blend"
+
+
+def test_permanent_delete_and_purge(anna, ben, tmp_path):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from studio.cleanup import purge_trash
+    keep, old, fresh = make_image(anna), make_image(anna), make_image(anna)
+    client = logged_in(anna)
+    assert client.delete(f"/api/images/{keep.pk}/permanent").status_code == 404  # only from the trash
+    Image.objects.filter(pk=old.pk).update(deleted_at=timezone.now() - timedelta(days=31))
+    Image.objects.filter(pk=fresh.pk).update(deleted_at=timezone.now())
+    old_file = tmp_path / old.file.name
+    assert old_file.exists()
+    assert purge_trash() == 1
+    assert not old_file.exists() and not Image.objects.filter(pk=old.pk).exists()
+    assert logged_in(ben).post("/api/trash/empty").json() == {"deleted": 0}
+    assert client.post("/api/trash/empty").json() == {"deleted": 1}
+    assert list(Image.objects.values_list("pk", flat=True)) == [keep.pk]
+
+
+def test_personalize_refresh(anna):
+    client = logged_in(anna)
+    data = post(client, "/api/info/personalize", {}).json()
+    assert data["personalize_refreshing"] is True and data["personalize_text"] is None
+    post(client, "/api/info/personalize", {})
+    assert Job.objects.filter(kind="personalize").count() == 1

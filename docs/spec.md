@@ -137,6 +137,11 @@ PWA: installable, offline shell only, no push. All UI strings in `src/i18n/de.ts
 2. **Full button set + commands**: Upscale subtle/creative, Vary subtle/strong, Zoom 2×/1.5×/
    custom, Pan ←→↑↓, `/describe`, `/blend`, `/shorten`, `/info`, mode + turbo permission,
    trash cleanup job, `/show` recovery, `/list_personalize_codes`.
+   *Done:* tools page (Mischen/Beschreiben/Kürzen/Importieren), "Buttons erneuern" (`/show` for an
+   image), import by job id/link (refused if another user owns that job), personalize codes on the
+   info page, hourly trash purge in the worker (`manage.py purge_trash` by hand), empty trash /
+   delete forever, late results after a timeout are still stored. Not done: cancelling a *running*
+   job (MJ's Cancel button exists only on button-job progress messages).
 3. **Vary Region** editor (rectangle, lasso, undo, touch, prompt).
 4. **Docker** (backend, worker, frontend/nginx, Postgres, media volume).
 

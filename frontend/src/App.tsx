@@ -6,6 +6,7 @@ import { api, ApiError } from './lib/api'
 
 const NAV = [
   { to: '/', label: t.nav.create, icon: '✦' },
+  { to: '/werkzeuge', label: t.nav.tools, icon: '⚒' },
   { to: '/galerie', label: t.nav.gallery, icon: '▦' },
   { to: '/info', label: t.nav.info, icon: 'ⓘ' },
   { to: '/einstellungen', label: t.nav.settings, icon: '⚙' },
@@ -53,7 +54,7 @@ export default function App() {
 
       <div className="fixed inset-x-0 bottom-0 z-30 lg:hidden">
         <ActiveJobs compact />
-        <nav className="grid grid-cols-4 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+        <nav className="grid grid-cols-5 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
           {NAV.map((n) => (
             <NavLink
               key={n.to}

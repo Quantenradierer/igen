@@ -119,3 +119,58 @@ def test_text_results(user):
 def test_foreign_results_are_ignored(user):
     replay(load_session("session1"))
     assert Image.objects.count() == 0
+
+
+def test_show_refreshes_existing_image_and_imports_unknown(user):
+    """session3: imagine → U1 → V1 (remix) → /list_personalize_codes → /show of the U1 job."""
+    session = load_session("session3")
+    imagine = Job.objects.create(user=user, kind=Job.Kind.IMAGINE, status=Job.Status.SUBMITTING,
+                                 nonce="1576652449731578721", prompt_final="a red fox sitting in fresh snow, golden hour, film photo --ar 3:2")
+    show_at = next(i for i, d in enumerate(session) if d["t"] == "INTERACTION_CREATE" and d["d"].get("nonce") == "1576653666176206112")
+    replay(session[:show_at])
+    assert imagine.images.count() == 1  # U1/V1 results are not ours here (no jobs for them)
+
+    upscale = Image.objects.create(user=user, job=imagine, kind=Image.Kind.SINGLE, width=1, height=1,
+                                   mj_job_id="e3d769a6-4e39-49c8-a388-45967928885b", discord_message_id="old",
+                                   deleted_at="2026-01-01T00:00Z")
+    show = Job.objects.create(user=user, kind=Job.Kind.SHOW, status=Job.Status.SUBMITTING,
+                              nonce="1576653666176206112", mj_job_id=upscale.mj_job_id)
+    replay(session[show_at:])
+    show.refresh_from_db(); upscale.refresh_from_db()
+    assert show.status == Job.Status.COMPLETED and show.text_result == {"kind": "show", "image_id": upscale.pk}
+    assert upscale.discord_message_id != "old" and upscale.deleted_at is None
+    assert any(b["custom_id"].startswith("MJ::Outpaint::100::") for r in upscale.components for b in r["components"])
+
+    # Same /show for a job igen never stored: imported as a new image of the show job.
+    upscale.delete()
+    show.status, show.text_result = Job.Status.SUBMITTING, None
+    show.save()
+    replay(session[show_at:])
+    show.refresh_from_db()
+    assert show.images.get().kind == Image.Kind.SINGLE
+    assert show.text_result["image_id"] == show.images.get().pk
+
+
+def test_personalize_reply_is_cached(user):
+    from studio.models import MjInfo
+    session = load_session("session3")
+    job = Job.objects.create(user=user, kind=Job.Kind.PERSONALIZE, status=Job.Status.SUBMITTING, nonce="1576652903257474566")
+    replay(session)
+    job.refresh_from_db()
+    assert job.status == Job.Status.COMPLETED and job.text_result["description"] == "No codes found."
+    assert MjInfo.objects.get().personalize_text == "No codes found."
+
+
+def test_late_result_after_timeout_is_still_stored(user):
+    from studio.queue import ERR_TIMEOUT
+    session = load_session("session3")
+    job = Job.objects.create(user=user, kind=Job.Kind.IMAGINE, status=Job.Status.SUBMITTING, nonce="1576652449731578721",
+                             prompt_final="a red fox sitting in fresh snow, golden hour, film photo --ar 3:2")
+    first_progress = next(i for i, d in enumerate(session) if d["t"] == "MESSAGE_UPDATE")
+    replay(session[:first_progress + 1])
+    job.refresh_from_db()
+    job.fail(ERR_TIMEOUT)
+    job.save()
+    replay(session[first_progress + 1:])
+    job.refresh_from_db()
+    assert job.status == Job.Status.COMPLETED and job.error_title == "" and job.images.count() == 1

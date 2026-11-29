@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
-import { isOpen, type Job } from '../lib/types'
+import { isOpen, jobImageId, type Job } from '../lib/types'
 
 export function useActiveJobs() {
   const qc = useQueryClient()
@@ -21,7 +21,10 @@ export function useActiveJobs() {
         seen.current.add(job.id)
         qc.invalidateQueries({ queryKey: ['images'] })
         if (job.parent_image_id) qc.invalidateQueries({ queryKey: ['image', job.parent_image_id] })
-        if (job.kind === 'info') qc.invalidateQueries({ queryKey: ['info'] })
+        const imageId = jobImageId(job)
+        if (imageId) qc.invalidateQueries({ queryKey: ['image', imageId] })
+        if (job.kind === 'info' || job.kind === 'personalize') qc.invalidateQueries({ queryKey: ['info'] })
+        if (job.kind === 'describe' || job.kind === 'shorten') qc.invalidateQueries({ queryKey: ['jobs', job.kind] })
       }
     }
   }, [query.data, qc])
@@ -32,7 +35,9 @@ function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient()
   const cancel = useMutation({ mutationFn: () => api.cancelJob(job.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   const retry = useMutation({ mutationFn: () => api.retryJob(job.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
-  const title = job.action_label || job.prompt_text || job.kind
+  const title = job.action_label || job.prompt_text || t.kinds[job.kind]
+  const imageId = jobImageId(job)
+  const toolTab = job.kind === 'describe' || job.kind === 'shorten' ? job.kind : null
   const status =
     job.status === 'queued' ? t.jobs.queued(job.queue_position) : job.mj_queued ? t.jobs.mjQueued : job.status_label
 
@@ -58,7 +63,8 @@ function JobRow({ job }: { job: Job }) {
         <div className="mt-1 flex gap-2">
           {job.status === 'queued' && <button className="text-accent" onClick={() => cancel.mutate()}>{t.jobs.cancel}</button>}
           {job.status === 'failed' && <button className="text-accent" onClick={() => retry.mutate()}>{t.jobs.retry}</button>}
-          {job.image_ids[0] && <Link className="text-accent" to={`/bild/${job.image_ids[0]}`}>{t.jobs.open}</Link>}
+          {job.status === 'completed' && imageId && <Link className="text-accent" to={`/bild/${imageId}`}>{t.jobs.open}</Link>}
+          {job.status === 'completed' && toolTab && <Link className="text-accent" to={`/werkzeuge?tab=${toolTab}`}>{t.jobs.open}</Link>}
         </div>
       </div>
     </div>

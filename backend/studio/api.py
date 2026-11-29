@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -23,6 +24,7 @@ from midjourney import actions
 from midjourney.prompt import PromptError, validate_params, validate_zoom
 
 from . import media
+from .cleanup import delete_image_files
 from .models import Asset, Image, Job, JobAsset, MjInfo
 from .prompting import build_for, merged_params, placeholder_urls, warnings_for
 
@@ -337,6 +339,9 @@ def imagine(request, data: ImagineIn):
     return JobOut.of(job)
 
 
+BLEND_RATIOS = ("2:3", "1:1", "3:2")  # the only choices MJ's /blend "dimensions" option offers
+
+
 class BlendIn(Schema):
     asset_ids: list[int]
     ar: str | None = None
@@ -346,8 +351,8 @@ class BlendIn(Schema):
 def blend(request, data: BlendIn):
     if not 2 <= len(data.asset_ids) <= 5:
         raise HttpError(422, "Blend braucht 2 bis 5 Bilder")
-    if data.ar and validate_params({"ar": data.ar}):
-        raise HttpError(422, "Seitenverhältnis z. B. 16:9")
+    if data.ar and data.ar not in BLEND_RATIOS:
+        raise HttpError(422, "Blend erlaubt nur die Formate 2:3, 1:1 und 3:2")
     assets = _own_assets(request.user, data.asset_ids)
     job = _create_job(request.user, Job.Kind.BLEND, [(a, "blend") for a in assets], params={"ar": data.ar} if data.ar else {})
     return JobOut.of(job)
@@ -368,6 +373,30 @@ def shorten(request, data: TextIn):
     if not data.text.strip():
         raise HttpError(422, "Prompt ist leer")
     return JobOut.of(_create_job(request.user, Job.Kind.SHORTEN, prompt_text=data.text.strip()))
+
+
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+class ShowIn(Schema):
+    mj_job_id: str = ""  # MJ job id or a midjourney.com/jobs/... link
+    image_id: int | None = None  # refresh the buttons of one of my images
+
+
+@router.post("/jobs/show", response=JobOut)
+def show(request, data: ShowIn):
+    if data.image_id:
+        mj_job_id = get_object_or_404(Image, pk=data.image_id, user=request.user).mj_job_id
+    else:
+        match = _UUID_RE.search(data.mj_job_id.lower())
+        if not match:
+            raise HttpError(422, "Keine gültige Midjourney-Job-ID")
+        mj_job_id = match.group(0)
+    if Image.objects.filter(mj_job_id=mj_job_id).exclude(user=request.user).exists():
+        raise HttpError(403, "Dieser Job gehört einem anderen Benutzer")
+    if Job.objects.filter(user=request.user, kind=Job.Kind.SHOW, mj_job_id=mj_job_id, status__in=Job.OPEN).exists():
+        raise HttpError(409, "Dieser Job wird bereits geladen")
+    return JobOut.of(_create_job(request.user, Job.Kind.SHOW, mj_job_id=mj_job_id, prompt_text=f"/show {mj_job_id}"))
 
 
 @router.get("/jobs", response=list[JobOut])
@@ -490,6 +519,24 @@ def trash_image(request, image_id: int):
     return {"ok": True}
 
 
+@router.delete("/images/{image_id}/permanent")
+def delete_image_permanently(request, image_id: int):
+    image = get_object_or_404(Image, pk=image_id, user=request.user, deleted_at__isnull=False)
+    delete_image_files(image)
+    image.delete()
+    return {"ok": True}
+
+
+@router.post("/trash/empty")
+def empty_trash(request):
+    count = 0
+    for image in Image.objects.filter(user=request.user).trashed():
+        delete_image_files(image)
+        image.delete()
+        count += 1
+    return {"deleted": count}
+
+
 @router.post("/images/{image_id}/restore", response=ImageDetail)
 def restore_image(request, image_id: int):
     image = get_object_or_404(Image, pk=image_id, user=request.user)
@@ -505,17 +552,27 @@ class InfoOut(Schema):
     text: str | None
     fetched_at: datetime | None
     refreshing: bool
+    personalize_text: str | None
+    personalize_fetched_at: datetime | None
+    personalize_refreshing: bool
     active_jobs: int
     queued_jobs: int
+
+
+def _open(kind: str) -> bool:
+    return Job.objects.filter(kind=kind, status__in=Job.OPEN).exists()
 
 
 @router.get("/info", response=InfoOut)
 def info(request):
     snapshot = MjInfo.objects.first()
     return InfoOut(
-        text=snapshot.text if snapshot else None,
+        text=(snapshot.text or None) if snapshot else None,
         fetched_at=snapshot.fetched_at if snapshot else None,
-        refreshing=Job.objects.filter(kind=Job.Kind.INFO, status__in=Job.OPEN).exists(),
+        refreshing=_open(Job.Kind.INFO),
+        personalize_text=(snapshot.personalize_text or None) if snapshot else None,
+        personalize_fetched_at=snapshot.personalize_fetched_at if snapshot else None,
+        personalize_refreshing=_open(Job.Kind.PERSONALIZE),
         active_jobs=Job.objects.filter(status__in=Job.ACTIVE).count(),
         queued_jobs=Job.objects.filter(status=Job.Status.QUEUED).count(),
     )
@@ -523,6 +580,13 @@ def info(request):
 
 @router.post("/info/refresh", response=InfoOut)
 def refresh_info(request):
-    if not Job.objects.filter(kind=Job.Kind.INFO, status__in=Job.OPEN).exists():
+    if not _open(Job.Kind.INFO):
         _create_job(request.user, Job.Kind.INFO)
+    return info(request)
+
+
+@router.post("/info/personalize", response=InfoOut)
+def refresh_personalize(request):
+    if not _open(Job.Kind.PERSONALIZE):
+        _create_job(request.user, Job.Kind.PERSONALIZE)
     return info(request)

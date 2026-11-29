@@ -49,6 +49,8 @@ export default function ImagePage() {
   const favorite = useMutation({ mutationFn: (v: boolean) => api.setFavorite(id, v), onSuccess: refresh })
   const trash = useMutation({ mutationFn: () => api.trash(id), onSuccess: () => { refresh(); navigate('/galerie') } })
   const restore = useMutation({ mutationFn: () => api.restore(id), onSuccess: refresh })
+  const forever = useMutation({ mutationFn: () => api.deleteForever(id), onSuccess: () => { refresh(); navigate('/papierkorb') } })
+  const reshow = useMutation({ mutationFn: () => api.show({ image_id: id }), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   const run = useMutation({
     mutationFn: ({ action, remix }: { action: Action; remix?: string | null }) => api.action(id, action.custom_id, remix),
     onSuccess: () => { setDialog(null); setActionError(''); qc.invalidateQueries({ queryKey: ['jobs'] }) },
@@ -109,7 +111,10 @@ export default function ImagePage() {
             </button>
             <a className="btn btn-sm" href={`${image.url}?download=1`}>{t.detail.download}</a>
             {image.deleted ? (
-              <button className="btn btn-sm" onClick={() => restore.mutate()}>{t.detail.restore}</button>
+              <>
+                <button className="btn btn-sm" onClick={() => restore.mutate()}>{t.detail.restore}</button>
+                <button className="btn btn-sm text-red-300" onClick={() => confirm(t.detail.confirmDelete) && forever.mutate()}>{t.detail.deleteForever}</button>
+              </>
             ) : (
               <button className="btn btn-sm text-red-300" onClick={() => trash.mutate()}>{t.detail.delete}</button>
             )}
@@ -131,6 +136,12 @@ export default function ImagePage() {
         <div className="card">
           <span className="label">{t.detail.actions}</span>
           <ActionButtons image={image} onAction={onAction} />
+          {!image.deleted && (
+            <button className="mt-3 text-xs text-muted hover:text-accent" title={t.detail.refreshHint} disabled={reshow.isPending} onClick={() => reshow.mutate()}>
+              ↻ {t.detail.refreshButtons}
+            </button>
+          )}
+          {reshow.error && <p className="mt-1 text-xs text-red-400">{reshow.error.message}</p>}
           {run.isPending && <p className="mt-2 text-xs text-muted">…</p>}
           {actionError && !dialog && <p className="mt-2 text-sm text-red-400">{actionError}</p>}
         </div>

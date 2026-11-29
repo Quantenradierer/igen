@@ -10,6 +10,7 @@ import ImagePage from './pages/ImagePage'
 import InfoPage from './pages/InfoPage'
 import LoginPage from './pages/LoginPage'
 import SettingsPage from './pages/SettingsPage'
+import ToolsPage from './pages/ToolsPage'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -28,6 +29,7 @@ const router = createBrowserRouter([
     element: <App />,
     children: [
       { index: true, element: <CreatePage /> },
+      { path: 'werkzeuge', element: <ToolsPage /> },
       { path: 'galerie', element: <GalleryPage /> },
       { path: 'papierkorb', element: <GalleryPage trash /> },
       { path: 'bild/:id', element: <ImagePage /> },

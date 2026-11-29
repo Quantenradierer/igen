@@ -48,6 +48,8 @@ class Job(models.Model):
         SHORTEN = "shorten", "Shorten"
         ACTION = "action", "Aktion"
         INFO = "info", "Info"
+        SHOW = "show", "Show"
+        PERSONALIZE = "personalize", "Personalisierung"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Wartet"
@@ -62,7 +64,7 @@ class Job(models.Model):
     OPEN = (Status.QUEUED, *ACTIVE)
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="jobs")
-    kind = models.CharField(max_length=10, choices=Kind.choices)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
 
     # Prompt pipeline (imagine / shorten)
@@ -180,5 +182,7 @@ class Image(models.Model):
 class MjInfo(models.Model):
     """Last /info answer (account-wide), refreshed only on request."""
 
-    text = models.TextField()
-    fetched_at = models.DateTimeField(auto_now=True)
+    text = models.TextField(blank=True)
+    fetched_at = models.DateTimeField(null=True, blank=True)
+    personalize_text = models.TextField(blank=True)
+    personalize_fetched_at = models.DateTimeField(null=True, blank=True)

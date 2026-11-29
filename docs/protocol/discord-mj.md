@@ -48,6 +48,14 @@ Image prompts / `--sref` / `--oref` in `/imagine`: post a normal channel message
   **embed** (`description`). Describe buttons: `MJ::Job::PicReader::1..4`, `::all`, `MJ::Picread::Retry`.
   Shorten buttons: `MJ::Job::PromptAnalyzer::1..5`, `MJ::Job::PromptAnalyzerExtended`.
 
+- `/list_personalize_codes`: ephemeral deferred message (flags 192 → 64) whose **plain `content`**
+  is the answer (e.g. `No codes found.`), no embed. Recognised via `interaction_metadata.name`.
+- `/show <job_id>`: ephemeral "Showing job..." (with interaction_metadata), then a normal result
+  message **without** interaction_metadata — exactly like a fresh result with fresh buttons
+  (the job uuid stays the same). igen matches it via the open SHOW job's `mj_job_id`.
+- `/blend` `dimensions` only accepts the choices `--ar 2:3`, `--ar 1:1`, `--ar 3:2`.
+- MJ echoes prompts with its default version appended (`… --ar 3:2 --v 6.1`).
+
 ## Status / error embeds (on the job's message, `embeds[0].title` + `description`)
 
 | title | meaning | igen status |
@@ -63,6 +71,7 @@ Unknown embeds on a job's message → `failed` with the original English text sh
 Grid: `MJ::JOB::upsample::<i>::<job>`, `MJ::JOB::variation::<i>::<job>`, `MJ::JOB::reroll::0::<job>::SOLO`.
 Single: `MJ::JOB::upsample_v6r1_2x_subtle|creative::1::<job>::SOLO`, `MJ::JOB::low_variation|high_variation::1::<job>::SOLO`,
 `MJ::Inpaint::1::<job>::SOLO` (Vary Region, iframe), `MJ::Outpaint::50|75::1::<job>::SOLO` (zoom 2x/1.5x),
+`MJ::Outpaint::100::1::<job>::SOLO` (Make Square, only on non-square images),
 `MJ::CustomZoom::<job>`, `MJ::JOB::pan_left|right|up|down::1::<job>::SOLO`, `MJ::JOB::animate_high|low::…` (out of scope).
 Version-specific names (e.g. `upsample_v6r1_…`) → never hardcode; render from stored components.
 

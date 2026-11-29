@@ -19,6 +19,7 @@ from midjourney import actions
 from midjourney import events as ev
 
 from . import media
+from .queue import ERR_TIMEOUT
 from .models import Image, Job, MjInfo
 
 log = logging.getLogger(__name__)
@@ -67,12 +68,16 @@ def _job_for(interaction_id: str | None, mj_job_id: str | None) -> Job | None:
 
 
 def _strip_urls(text: str) -> str:
-    return " ".join(re.sub(r"https?://\S+", "", text).split())
+    """Comparable form of a prompt: no URLs (MJ rewrites them) and no --v (MJ appends its default)."""
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"--(?:v|version)\s+\S+", "", text)
+    return " ".join(text.split())
 
 
 def _fallback_job_for_result(result: ev.JobResult) -> Job | None:
     """A result whose MJ job id we never saw: accept only an unambiguous prompt (+ parent) match."""
-    candidates = Job.objects.filter(status__in=Job.ACTIVE, mj_job_id="").order_by("submitted_at")
+    timed_out = Q(status=Job.Status.FAILED, error_title=ERR_TIMEOUT)
+    candidates = Job.objects.filter(Q(status__in=Job.ACTIVE) | timed_out, mj_job_id="").order_by("submitted_at")
     if result.reference_message_id:
         candidates = candidates.filter(parent__discord_message_id=result.reference_message_id)
     wanted = _strip_urls(result.prompt)
@@ -150,16 +155,29 @@ def _failed(event: ev.JobFailed, fetch):
     job.save()
 
 
-def _result(event: ev.JobResult, fetch):
-    known = Image.objects.filter(discord_message_id=event.message_id)
-    if known.exists():
-        if event.is_update:  # MJ restyles pressed buttons
-            known.update(components=event.components)
-        return
-    job = Job.objects.filter(mj_job_id=event.mj_job_id).first() or _fallback_job_for_result(event)
-    if not job or job.status in (Job.Status.CANCELLED,):
-        return  # not ours (SINner, manual use) or cancelled
+def _job_for_result(event: ev.JobResult) -> Job | None:
+    if event.interaction_id:  # direct answer to our slash command (/show)
+        job = Job.objects.filter(interaction_id=event.interaction_id).first()
+        if job:
+            return job
+    by_id = Job.objects.filter(mj_job_id=event.mj_job_id).order_by("-created_at")
+    return (
+        by_id.filter(status__in=Job.ACTIVE).first()
+        or by_id.exclude(kind=Job.Kind.SHOW).first()
+        or _fallback_job_for_result(event)
+    )
 
+
+def _complete(job: Job) -> None:
+    job.status = Job.Status.COMPLETED
+    job.progress = 100
+    job.finished_at = timezone.now()
+    if job.preview:
+        job.preview.delete(save=False)
+    job.save()
+
+
+def _store_image(job: Job, event: ev.JobResult, fetch: Fetch) -> Image:
     grid = actions.is_grid(event.components)
     processed = media.process_result(fetch(event.image_url), is_grid=grid)
     image = Image(
@@ -181,21 +199,49 @@ def _result(event: ev.JobResult, fetch):
         storage.save(f"{base}/q{i}.webp", ContentFile(data)) for i, data in enumerate(processed.quadrants, 1)
     ]
     image.save()
+    return image
 
+
+def _result(event: ev.JobResult, fetch):
+    known = Image.objects.filter(discord_message_id=event.message_id)
+    if known.exists():
+        if event.is_update:  # MJ restyles pressed buttons
+            known.update(components=event.components)
+        return
+    job = _job_for_result(event)
+    late = job is not None and job.status == Job.Status.FAILED and job.error_title == ERR_TIMEOUT
+    if not job or (job.status not in Job.OPEN and not late):
+        return  # not ours (SINner, manual use), cancelled, or a repost of something already stored
+    job.error_title = job.error_message = ""
+
+    if job.kind == Job.Kind.SHOW:
+        # /show re-posts a job with fresh buttons: refresh the stored image, or import it if new.
+        existing = Image.objects.filter(user_id=job.user_id, mj_job_id=event.mj_job_id).order_by("-created_at").first()
+        if existing:
+            existing.discord_message_id = event.message_id
+            existing.components = event.components
+            existing.deleted_at = None
+            existing.save(update_fields=["discord_message_id", "components", "deleted_at"])
+            job.text_result = {"kind": "show", "image_id": existing.pk}
+        else:
+            image = _store_image(job, event, fetch)
+            job.text_result = {"kind": "show", "image_id": image.pk}
+        _complete(job)
+        return
+
+    _store_image(job, event, fetch)
     job.mj_job_id = event.mj_job_id
-    job.status = Job.Status.COMPLETED
-    job.progress = 100
-    job.finished_at = timezone.now()
-    if job.preview:
-        job.preview.delete(save=False)
-    job.save()
+    _complete(job)
 
 
 def _text(event: ev.TextResult, fetch):
     job = Job.objects.filter(interaction_id=event.interaction_id).first() if event.interaction_id else None
-    if event.kind == "info":
+    if event.kind in ("info", "personalize"):
         info = MjInfo.objects.first() or MjInfo()
-        info.text = event.description
+        if event.kind == "info":
+            info.text, info.fetched_at = event.description, timezone.now()
+        else:
+            info.personalize_text, info.personalize_fetched_at = event.description, timezone.now()
         info.save()
     if not job:
         return
@@ -203,13 +249,12 @@ def _text(event: ev.TextResult, fetch):
         "kind": event.kind,
         "title": event.title,
         "description": event.description,
+        "options": ev.text_options(event.kind, event.description),
+        "image_url": event.image_url,
         "message_id": event.message_id,
         "components": event.components,
     }
-    job.status = Job.Status.COMPLETED
-    job.progress = 100
-    job.finished_at = timezone.now()
-    job.save()
+    _complete(job)
 
 
 _HANDLERS = {

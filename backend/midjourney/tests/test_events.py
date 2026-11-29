@@ -1,7 +1,7 @@
 """Parse real gateway captures (docs/protocol/discord-mj.md) into domain events."""
 
 from midjourney import events as ev
-from midjourney.tests.conftest import CHANNEL
+from midjourney.tests.conftest import CHANNEL, load_session
 
 
 def parse_all(dispatches):
@@ -101,3 +101,37 @@ def test_job_id_from_preview_filename_for_slash_and_queued_jobs(session1, sessio
     assert imagine and imagine[0].mj_job_id == "bc197c7c-3854-4be6-941a-cf1981f29b13"
     queued_zoom = [e for e in by_type(events, ev.JobProgress) if e.message_id == "1576640064388079778" and e.preview_url]
     assert queued_zoom[0].mj_job_id == "ed98f74e-9cf4-44d3-b744-05cb99e91b60"
+
+
+def _events(session, cls):
+    return [e for d in session for e in ev.parse(d, CHANNEL) if isinstance(e, cls)]
+
+
+def test_text_options_describe_and_shorten(session2):
+    texts = {e.kind: e for e in _events(session2, ev.TextResult)}
+    describe = ev.text_options("describe", texts["describe"].description)
+    assert len(describe) == 4 and describe[0].startswith("a digital painting of a young woman")
+    assert not any("️⃣" in option for option in describe)
+    shorten = ev.text_options("shorten", texts["shorten"].description)
+    assert shorten == [
+        "lonely cyberpunk, samurai standing, neon rain, reflections, asphalt, mm film photography",
+        "lonely cyberpunk, samurai standing, neon rain, reflections, mm film",
+        "lonely cyberpunk, samurai standing, neon, reflections, mm",
+        "lonely cyberpunk, samurai standing, neon",
+        "lonely cyberpunk, samurai",
+    ]
+    assert ev.text_options("info", "1️⃣ x") == []
+
+
+def test_personalize_codes_plain_text_reply():
+    session = load_session("session3")
+    (result,) = _events(session, ev.TextResult)  # the "thinking…" placeholder is skipped
+    assert result.kind == "personalize" and result.description == "No codes found."
+    assert result.interaction_id == "1576652904289406996"
+
+
+def test_show_result_is_a_job_result_without_interaction():
+    session = load_session("session3")
+    results = [e for e in _events(session, ev.JobResult) if not e.is_update]
+    show = results[-1]
+    assert show.mj_job_id == "e3d769a6-4e39-49c8-a388-45967928885b" and show.interaction_id is None

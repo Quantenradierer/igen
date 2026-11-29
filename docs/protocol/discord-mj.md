@@ -79,6 +79,21 @@ Version-specific names (e.g. `upsample_v6r1_…`) → never hardcode; render fro
 
 Grid final: webp 2048² ("full quality"). U-result: png 1024². Upscale subtle/creative: png 2048².
 
+## Vary Region (verified live 2026-11-29)
+
+1. Press `MJ::Inpaint::1::<job>::SOLO` like any button. Our session receives
+   `INTERACTION_IFRAME_MODAL_CREATE {nonce, id, custom_id: "MJ::iframe::<code>", iframe_path: "/.proxy/inpaint/index.html"}`
+   (only the session that pressed gets it).
+2. The editor is a static app at `https://936929561302675456.discordsays.com/.proxy/inpaint/`.
+   Its backend is authorised **only by `<code>`** — no cookie or header:
+   - `GET  api/get-image-info/<code>` → `{image_url: "./images/<parent job>/<n>_0.webp", prompt}`
+   - `POST api/submit-job/<code>` JSON `{mask: <base64, no data: prefix>, prompt}` → 200 JSON;
+     4xx JSON `{message}` on errors.
+3. Mask: same pixel size as `image_url`, **white = regenerate, black = keep** (the official
+   editor sends WebP from a thresholded canvas; igen sends lossless WebP).
+4. From there it is an ordinary button job: ephemeral progress message whose
+   `interaction_metadata.id` is the button interaction, then a public grid result.
+
 ## Unknown
 
-- Vary Region submit (iframe on `*.discordsays.com`) — needs a browser capture.
+- Cancelling a running job (`MJ::CancelJob::ByJobid::<uuid>`, only on button-job progress messages) — not implemented.

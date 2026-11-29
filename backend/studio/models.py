@@ -13,6 +13,10 @@ def asset_path(instance, filename):
     return _user_dir(instance.user_id, "assets", f"{uuid.uuid4().hex}.webp")
 
 
+def mask_path(instance, filename):
+    return _user_dir(instance.user_id, "masks", f"{uuid.uuid4().hex}.png")
+
+
 def preview_path(instance, filename):
     return _user_dir(instance.user_id, "previews", f"{instance.pk or uuid.uuid4().hex}.webp")
 
@@ -81,6 +85,7 @@ class Job(models.Model):
     action_custom_id = models.CharField(max_length=200, blank=True)
     action_label = models.CharField(max_length=60, blank=True)
     remix_prompt = models.TextField(null=True, blank=True, help_text="Leer = Prompt unverändert")
+    mask = models.ImageField(upload_to=mask_path, null=True, blank=True, help_text="Vary Region: weiß = neu erzeugen")
 
     # Discord correlation
     nonce = models.CharField(max_length=32, blank=True, db_index=True)

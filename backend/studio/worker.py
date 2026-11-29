@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from midjourney import events as ev
 from midjourney.gateway import Gateway
+from midjourney.inpaint import InpaintClient, InpaintError, build_mask
 from midjourney.prompt import PromptError
 from midjourney.rest import USER_AGENT, DiscordClient, DiscordError, make_nonce
 
@@ -60,6 +61,16 @@ def _asset_bytes(asset: Asset) -> bytes:
         return fh.read()
 
 
+def _mask_and_job(job_id: int) -> tuple[Job, bytes]:
+    job = Job.objects.get(pk=job_id)
+    with job.mask.open("rb") as fh:
+        return job, fh.read()
+
+
+def _inpaint_sent(job_id: int, prompt: str) -> None:
+    Job.objects.filter(pk=job_id).update(prompt_final=prompt)
+
+
 def _remember_url(asset_id: int, url: str) -> None:
     Asset.objects.filter(pk=asset_id).update(discord_url=url, discord_url_expires=cdn_expiry(url))
 
@@ -69,6 +80,7 @@ class Worker:
         self.channel_id = settings.MJ_CHANNEL_ID
         self.client = DiscordClient(settings.MJ_DISCORD_TOKEN, settings.MJ_SERVER_ID, self.channel_id)
         self.gateway = Gateway(settings.MJ_DISCORD_TOKEN, self.on_dispatch)
+        self.inpaint = InpaintClient()
         self._tasks: set[asyncio.Task] = set()
 
     async def run(self) -> None:
@@ -83,7 +95,31 @@ class Worker:
         for event in ev.parse(message, self.channel_id):
             follow_ups = await db(ingest.handle)(event, fetch)
             for follow_up in follow_ups:
-                await self.submit_modal(follow_up)
+                if isinstance(follow_up, ingest.SubmitInpaint):
+                    self._spawn(self.submit_inpaint(follow_up))
+                else:
+                    await self.submit_modal(follow_up)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def submit_inpaint(self, cmd: ingest.SubmitInpaint) -> None:
+        """Vary Region: send the user's mask + prompt to MJ's editor backend."""
+        try:
+            job, mask = await db(_mask_and_job)(cmd.job_id)
+            info = await self.inpaint.image_info(cmd.code)
+            size = await self.inpaint.image_size(info.image_url)
+            prompt = (job.remix_prompt or "").strip() or info.prompt
+            await self.inpaint.submit(cmd.code, build_mask(mask, size), prompt)
+            await db(_inpaint_sent)(cmd.job_id, prompt)
+        except (InpaintError, httpx.HTTPError) as exc:
+            log.warning("vary region for job %s failed: %s", cmd.job_id, exc)
+            await db(_fail)(cmd.job_id, "Vary Region abgelehnt", str(exc))
+        except Exception as exc:
+            log.exception("vary region for job %s crashed", cmd.job_id)
+            await db(_fail)(cmd.job_id, "Interner Fehler", str(exc))
 
     async def submit_modal(self, cmd: ingest.SubmitModal) -> None:
         nonce = make_nonce()
@@ -101,9 +137,7 @@ class Worker:
         while True:
             await self.gateway.ready.wait()
             for job_id in await db(queue.claim_jobs)():
-                task = asyncio.create_task(self.submit(job_id))
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
+                self._spawn(self.submit(job_id))
             if loop.time() - last_expiry > 30:
                 expired = await db(queue.expire_stale_jobs)()
                 if expired:

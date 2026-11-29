@@ -19,6 +19,7 @@ class Action:
     group: str  # pick | vary | upscale | zoom | pan | other
     remix: bool = False  # MJ opens the Remix dialog (account has Remix on)
     needs_input: bool = False  # user must provide a value (custom zoom)
+    needs_mask: bool = False  # Vary Region: user paints the area to regenerate
     available: bool = True  # False = shown but not yet supported by igen
     used: bool = False  # Discord marks already-pressed buttons with style 1 (primary)
 
@@ -31,7 +32,7 @@ _RULES: list[tuple[re.Pattern, dict]] = [
     (re.compile(r"^MJ::JOB::upsample_.*_creative::"), {"label": "Hochskalieren (kreativ)", "group": "upscale"}),
     (re.compile(r"^MJ::JOB::low_variation::"), {"label": "Variieren (dezent)", "group": "vary", "remix": True}),
     (re.compile(r"^MJ::JOB::high_variation::"), {"label": "Variieren (stark)", "group": "vary", "remix": True}),
-    (re.compile(r"^MJ::Inpaint::"), {"label": "Variieren (Bereich)", "group": "vary", "available": False}),
+    (re.compile(r"^MJ::Inpaint::"), {"label": "Variieren (Bereich)", "group": "vary", "remix": True, "needs_mask": True}),
     (re.compile(r"^MJ::Outpaint::50::"), {"label": "Herauszoomen 2x", "group": "zoom"}),
     (re.compile(r"^MJ::Outpaint::75::"), {"label": "Herauszoomen 1,5x", "group": "zoom"}),
     (re.compile(r"^MJ::Outpaint::100::"), {"label": "Quadratisch machen", "group": "zoom"}),

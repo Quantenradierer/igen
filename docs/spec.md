@@ -142,7 +142,9 @@ PWA: installable, offline shell only, no push. All UI strings in `src/i18n/de.ts
    info page, hourly trash purge in the worker (`manage.py purge_trash` by hand), empty trash /
    delete forever, late results after a timeout are still stored. Not done: cancelling a *running*
    job (MJ's Cancel button exists only on button-job progress messages).
-3. **Vary Region** editor (rectangle, lasso, undo, touch, prompt).
+3. **Vary Region** editor (rectangle, lasso, undo, touch, prompt). *Done:* `RegionEditor`
+   (pointer events, works with touch), mask validated server-side (0.5–95 % coverage), worker
+   submits via the editor backend (see protocol notes).
 4. **Docker** (backend, worker, frontend/nginx, Postgres, media volume).
 
 ## 8a. Protocol facts (captured 2026-11-29, see `docs/protocol/discord-mj.md`)
@@ -155,4 +157,4 @@ PWA: installable, offline shell only, no push. All UI strings in `src/i18n/de.ts
 ## 9. Open items
 
 - Remix is confirmed **on** in the account (captured 2026-11-29).
-- Vary Region submission protocol: research before Phase 3.
+- Vary Region submission protocol: researched and verified live (no browser capture needed).

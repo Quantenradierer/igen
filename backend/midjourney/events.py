@@ -47,6 +47,20 @@ class ModalOpened:
 
 
 @dataclass(frozen=True)
+class IframeOpened:
+    """A button opened an embedded app (Vary Region editor); `code` authorises its API calls."""
+
+    nonce: str
+    interaction_id: str
+    custom_id: str
+    path: str
+
+    @property
+    def code(self) -> str:
+        return self.custom_id.split("::")[2] if self.custom_id.count("::") >= 2 else ""
+
+
+@dataclass(frozen=True)
 class JobProgress:
     interaction_id: str | None
     message_id: str
@@ -109,6 +123,7 @@ Event = (
     InteractionAccepted
     | InteractionFailed
     | ModalOpened
+    | IframeOpened
     | JobProgress
     | JobQueued
     | JobFailed
@@ -183,6 +198,11 @@ def parse(dispatch: dict, channel_id: str) -> list[Event]:
             if c.get("type") == 4
         )
         return [ModalOpened(data.get("nonce", ""), data["id"], data["custom_id"], data.get("title", ""), inputs)]
+
+    if kind == "INTERACTION_IFRAME_MODAL_CREATE":
+        if data.get("channel_id") not in (None, channel_id) or not data.get("custom_id"):
+            return []
+        return [IframeOpened(data.get("nonce", ""), data["id"], data["custom_id"], data.get("iframe_path", ""))]
 
     if data.get("channel_id") != channel_id:
         return []

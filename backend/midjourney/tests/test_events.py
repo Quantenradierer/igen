@@ -135,3 +135,10 @@ def test_show_result_is_a_job_result_without_interaction():
     results = [e for e in _events(session, ev.JobResult) if not e.is_update]
     show = results[-1]
     assert show.mj_job_id == "e3d769a6-4e39-49c8-a388-45967928885b" and show.interaction_id is None
+
+
+def test_vary_region_iframe_opened():
+    session = load_session("session4")
+    (opened,) = _events(session, ev.IframeOpened)
+    assert opened.nonce == "1576655086799555097" and opened.code == "TESTCODE_redacted"
+    assert opened.path == "/.proxy/inpaint/index.html"

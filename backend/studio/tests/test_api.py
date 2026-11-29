@@ -125,7 +125,7 @@ def test_actions(anna):
     client = logged_in(anna)
     url = f"/api/images/{image.pk}/actions"
     assert post(client, url, {"custom_id": "MJ::JOB::upsample::2::abc"}).status_code == 422  # not on message
-    assert post(client, url, {"custom_id": "MJ::Inpaint::1::abc::SOLO"}).status_code == 422  # phase 3
+    assert post(client, url, {"custom_id": "MJ::Inpaint::1::abc::SOLO"}).status_code == 422  # mask missing
     assert post(client, url, {"custom_id": "MJ::CustomZoom::abc"}).status_code == 422  # needs prompt
     assert post(client, url, {"custom_id": "MJ::CustomZoom::abc", "remix_prompt": "cat --zoom 3"}).status_code == 422
     res = post(client, url, {"custom_id": "MJ::JOB::variation::1::abc", "remix_prompt": "  "})
@@ -207,3 +207,28 @@ def test_personalize_refresh(anna):
     assert data["personalize_refreshing"] is True and data["personalize_text"] is None
     post(client, "/api/info/personalize", {})
     assert Job.objects.filter(kind="personalize").count() == 1
+
+
+def _mask_data_url(box=None, size=(32, 32)) -> str:
+    import base64
+    img = PILImage.new("L", size, 0)
+    if box:
+        img.paste(255, box)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def test_vary_region_needs_a_sensible_mask(anna):
+    image = make_image(anna)
+    client = logged_in(anna)
+    url = f"/api/images/{image.pk}/actions"
+    cid = "MJ::Inpaint::1::abc::SOLO"
+    assert post(client, url, {"custom_id": cid, "mask": "data:image/png;base64,nonsense"}).status_code == 422
+    assert post(client, url, {"custom_id": cid, "mask": _mask_data_url()}).status_code == 422  # nothing marked
+    assert post(client, url, {"custom_id": cid, "mask": _mask_data_url((0, 0, 32, 32))}).status_code == 422  # all
+    res = post(client, url, {"custom_id": cid, "mask": _mask_data_url((4, 4, 16, 16)), "remix_prompt": "cat with a hat"})
+    job = Job.objects.get(pk=res.json()["id"])
+    assert job.mask.name.startswith(f"u{anna.pk}/masks/") and job.remix_prompt == "cat with a hat"
+    retried = post(client, f"/api/jobs/{job.pk}/cancel", {}) and post(client, f"/api/jobs/{job.pk}/retry", {}).json()
+    assert Job.objects.get(pk=retried["id"]).mask.name == job.mask.name

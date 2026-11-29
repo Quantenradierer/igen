@@ -113,6 +113,14 @@ export const t = {
     deleteForever: 'Endgültig löschen',
     confirmDelete: 'Bild endgültig löschen? Das kann nicht rückgängig gemacht werden.',
   },
+  region: {
+    title: 'Variieren (Bereich)',
+    rect: 'Rechteck',
+    lasso: 'Lasso',
+    undo: 'Rückgängig',
+    clear: 'Alles löschen',
+    hint: 'Markiere die Bereiche, die neu erzeugt werden sollen. Der Prompt beschreibt das ganze Bild.',
+  },
   settings: {
     defaults: 'Standard-Parameter',
     defaultsHint: 'Gelten für jeden neuen Prompt und lassen sich dort überschreiben.',

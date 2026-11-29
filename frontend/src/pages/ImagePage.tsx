@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import Dialog from '../components/Dialog'
+import RegionEditor from '../components/RegionEditor'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
 import type { Action, ImageDetail } from '../lib/types'
@@ -38,6 +39,7 @@ export default function ImagePage() {
   const navigate = useNavigate()
   const { data: image, error } = useQuery({ queryKey: ['image', id], queryFn: () => api.image(id) })
   const [dialog, setDialog] = useState<{ action: Action; text: string } | null>(null)
+  const [region, setRegion] = useState<Action | null>(null)
   const [enlarged, setEnlarged] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -52,8 +54,9 @@ export default function ImagePage() {
   const forever = useMutation({ mutationFn: () => api.deleteForever(id), onSuccess: () => { refresh(); navigate('/papierkorb') } })
   const reshow = useMutation({ mutationFn: () => api.show({ image_id: id }), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   const run = useMutation({
-    mutationFn: ({ action, remix }: { action: Action; remix?: string | null }) => api.action(id, action.custom_id, remix),
-    onSuccess: () => { setDialog(null); setActionError(''); qc.invalidateQueries({ queryKey: ['jobs'] }) },
+    mutationFn: ({ action, remix, mask }: { action: Action; remix?: string | null; mask?: string }) =>
+      api.action(id, action.custom_id, remix, mask),
+    onSuccess: () => { setDialog(null); setRegion(null); setActionError(''); qc.invalidateQueries({ queryKey: ['jobs'] }) },
     onError: (e) => setActionError(e.message),
   })
   const toAsset = useMutation({
@@ -66,6 +69,7 @@ export default function ImagePage() {
 
   function onAction(action: Action) {
     setActionError('')
+    if (action.needs_mask) return setRegion(action)
     if (action.needs_input) return setDialog({ action, text: `${image!.prompt} --zoom 2` })
     if (action.remix) return setDialog({ action, text: image!.prompt })
     run.mutate({ action })
@@ -143,7 +147,7 @@ export default function ImagePage() {
           )}
           {reshow.error && <p className="mt-1 text-xs text-red-400">{reshow.error.message}</p>}
           {run.isPending && <p className="mt-2 text-xs text-muted">…</p>}
-          {actionError && !dialog && <p className="mt-2 text-sm text-red-400">{actionError}</p>}
+          {actionError && !dialog && !region && <p className="mt-2 text-sm text-red-400">{actionError}</p>}
         </div>
 
         {(image.parent || image.children.length > 0) && (
@@ -172,6 +176,21 @@ export default function ImagePage() {
           </div>
         )}
       </div>
+
+      <Dialog open={region !== null} onClose={() => setRegion(null)} title={t.region.title} wide>
+        {region && (
+          <RegionEditor
+            src={image.url}
+            width={image.width}
+            height={image.height}
+            prompt={image.prompt}
+            pending={run.isPending}
+            error={actionError}
+            onCancel={() => setRegion(null)}
+            onSubmit={(mask, prompt) => run.mutate({ action: region, remix: prompt.trim() === image.prompt.trim() ? null : prompt, mask })}
+          />
+        )}
+      </Dialog>
 
       <Dialog
         open={dialog !== null}

@@ -45,7 +45,13 @@ class SubmitModal:
     values: dict
 
 
-FollowUp = SubmitModal
+@dataclass(frozen=True)
+class SubmitInpaint:
+    job_id: int
+    code: str
+
+
+FollowUp = SubmitModal | SubmitInpaint
 
 
 def handle(event: ev.Event, fetch: Fetch) -> list[FollowUp]:
@@ -113,6 +119,17 @@ def _modal(event: ev.ModalOpened, fetch):
     value = (job.remix_prompt or "").strip() or first.value
     values = {first.custom_id: value, **{i.custom_id: i.value for i in event.inputs[1:]}}
     return [SubmitModal(job.pk, "", event.modal_id, event.custom_id, values)]
+
+
+def _iframe(event: ev.IframeOpened, fetch):
+    job = Job.objects.filter(nonce=event.nonce).first()
+    if not job or job.status not in Job.OPEN:
+        return
+    if not job.mask or not event.code:
+        job.fail("Vary Region nicht möglich", "Midjourney hat den Editor geöffnet, aber igen hat keine Maske für diesen Auftrag.")
+        job.save()
+        return
+    return [SubmitInpaint(job.pk, event.code)]
 
 
 def _progress(event: ev.JobProgress, fetch):
@@ -261,6 +278,7 @@ _HANDLERS = {
     ev.InteractionAccepted: _accepted,
     ev.InteractionFailed: _failed_interaction,
     ev.ModalOpened: _modal,
+    ev.IframeOpened: _iframe,
     ev.JobProgress: _progress,
     ev.JobQueued: _queued,
     ev.JobFailed: _failed,

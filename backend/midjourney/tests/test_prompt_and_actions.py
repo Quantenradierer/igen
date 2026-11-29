@@ -60,7 +60,8 @@ def test_actions_from_real_components(session1):
     ]
     assert not actions.is_grid(single.components)
     assert next(a for a in acts if a.label == "Eigener Zoom").needs_input
-    assert not next(a for a in acts if a.label == "Variieren (Bereich)").available
+    region = next(a for a in acts if a.label == "Variieren (Bereich)")
+    assert region.available and region.needs_mask and region.remix
 
 
 def test_grid_actions(session2):
@@ -74,3 +75,21 @@ def test_grid_actions(session2):
 def test_banned_words():
     assert find_banned("a petite elf") == ["petite"]
     assert find_banned("competitive") == []
+
+
+def test_build_mask_scales_and_binarises():
+    import base64
+    import io
+
+    from PIL import Image
+
+    from midjourney.inpaint import build_mask, mask_coverage
+
+    src = Image.new("RGBA", (100, 50), (0, 0, 0, 0))
+    src.paste((255, 255, 255, 255), (0, 0, 50, 50))  # left half painted
+    buf = io.BytesIO()
+    src.save(buf, "PNG")
+    out = Image.open(io.BytesIO(base64.b64decode(build_mask(buf.getvalue(), (200, 100)))))
+    assert out.format == "WEBP" and out.size == (200, 100)
+    assert out.getpixel((10, 10))[:3] == (255, 255, 255) and out.getpixel((190, 90))[:3] == (0, 0, 0)
+    assert abs(mask_coverage(buf.getvalue()) - 0.5) < 0.01

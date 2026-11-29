@@ -119,8 +119,8 @@ export const api = {
   restore: (id: number) => post<ImageDetail>(`/images/${id}/restore`),
   deleteForever: (id: number) => request('DELETE', `/images/${id}/permanent`),
   emptyTrash: () => post<{ deleted: number }>('/trash/empty'),
-  action: (id: number, custom_id: string, remix_prompt?: string | null) =>
-    post<Job>(`/images/${id}/actions`, { custom_id, remix_prompt }),
+  action: (id: number, custom_id: string, remix_prompt?: string | null, mask?: string) =>
+    post<Job>(`/images/${id}/actions`, { custom_id, remix_prompt, mask }),
 
   info: () => get<Info>('/info'),
   refreshInfo: () => post<Info>('/info/refresh'),

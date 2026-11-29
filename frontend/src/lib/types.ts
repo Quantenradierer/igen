@@ -86,6 +86,7 @@ export type Action = {
   group: 'pick' | 'vary' | 'upscale' | 'zoom' | 'pan' | 'other'
   remix: boolean
   needs_input: boolean
+  needs_mask: boolean
   available: boolean
   used: boolean
 }

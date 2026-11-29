@@ -39,7 +39,7 @@ def replay(session, next_nonce_for_modal: dict[str, str] | None = None):
         for event in ev.parse(dispatch, CHANNEL):
             for follow_up in ingest.handle(event, fake_fetch):
                 submitted.append(follow_up)
-                nonce = (next_nonce_for_modal or {}).get(follow_up.modal_id)
+                nonce = (next_nonce_for_modal or {}).get(getattr(follow_up, "modal_id", None))
                 if nonce:
                     Job.objects.filter(pk=follow_up.job_id).update(nonce=nonce)
     return submitted
@@ -174,3 +174,32 @@ def test_late_result_after_timeout_is_still_stored(user):
     replay(session[first_progress + 1:])
     job.refresh_from_db()
     assert job.status == Job.Status.COMPLETED and job.error_title == "" and job.images.count() == 1
+
+
+def test_vary_region_flow(user):
+    """session4: Vary Region pressed → iframe opened → (mask submitted) → progress → grid result."""
+    from django.core.files.base import ContentFile
+    session = load_session("session4")
+    parent = Image.objects.create(user=user, job=Job.objects.create(user=user, kind=Job.Kind.IMAGINE),
+                                  kind=Image.Kind.SINGLE, width=1, height=1,
+                                  mj_job_id="e3d769a6-4e39-49c8-a388-45967928885b", discord_message_id="1576653682630590740")
+    job = Job.objects.create(user=user, kind=Job.Kind.ACTION, status=Job.Status.SUBMITTING, parent=parent,
+                             nonce="1576655086799555097", action_custom_id="MJ::Inpaint::1::e3d769a6-4e39-49c8-a388-45967928885b::SOLO",
+                             mask=ContentFile(_png(), name="m.png"))
+    (follow_up,) = replay(session[:3])
+    assert follow_up == ingest.SubmitInpaint(job.pk, "TESTCODE_redacted")
+
+    # the live run's second press is the one that was submitted; continue with its nonce
+    Job.objects.filter(pk=job.pk).update(nonce="1576655810325385060")
+    replay(session[3:])
+    job.refresh_from_db()
+    assert job.status == Job.Status.COMPLETED and job.mj_job_id == "3d8c67dd-8320-45f1-8a02-de16accae9cd"
+    assert job.images.get().kind == Image.Kind.GRID
+
+
+def test_iframe_without_mask_fails_the_job(user):
+    session = load_session("session4")
+    job = Job.objects.create(user=user, kind=Job.Kind.ACTION, status=Job.Status.SUBMITTING, nonce="1576655086799555097")
+    assert replay(session[:3]) == []
+    job.refresh_from_db()
+    assert job.status == Job.Status.FAILED

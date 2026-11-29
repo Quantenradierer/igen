@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import ipaddress
 import re
 import socket
@@ -21,6 +22,7 @@ from PIL import UnidentifiedImageError
 import llm
 from accounts.models import UserSettings
 from midjourney import actions
+from midjourney.inpaint import mask_coverage
 from midjourney.prompt import PromptError, validate_params, validate_zoom
 
 from . import media
@@ -115,6 +117,7 @@ class ActionOut(Schema):
     group: str
     remix: bool
     needs_input: bool
+    needs_mask: bool
     available: bool
     used: bool
 
@@ -434,7 +437,7 @@ def retry_job(request, job_id: int):
         raise HttpError(409, "Nur fehlgeschlagene Jobs können wiederholt werden")
     fields = {f: getattr(old, f) for f in (
         "prompt_original", "prompt_translated", "prompt_improved", "prompt_text", "params", "prompt_final",
-        "parent", "action_custom_id", "action_label", "remix_prompt")}
+        "parent", "action_custom_id", "action_label", "remix_prompt", "mask")}
     assets = [(ja.asset, ja.role) for ja in JobAsset.objects.filter(job=old).select_related("asset")]
     return JobOut.of(_create_job(request.user, old.kind, assets, **fields))
 
@@ -445,6 +448,26 @@ def retry_job(request, job_id: int):
 class ActionIn(Schema):
     custom_id: str
     remix_prompt: str | None = None
+    mask: str | None = None  # Vary Region: PNG data URL, white = regenerate
+
+
+MAX_MASK = 8 * 1024 * 1024
+
+
+def _decode_mask(data_url: str) -> bytes:
+    payload = data_url.split(",", 1)[-1]
+    if len(payload) > MAX_MASK:
+        raise HttpError(413, "Maske zu groß")
+    try:
+        raw = base64.b64decode(payload, validate=True)
+        coverage = mask_coverage(raw)
+    except (ValueError, UnidentifiedImageError, OSError):
+        raise HttpError(422, "Maske ist kein gültiges Bild")
+    if coverage < 0.005:
+        raise HttpError(422, "Bitte einen Bereich markieren")
+    if coverage > 0.95:
+        raise HttpError(422, "Der markierte Bereich ist zu groß – nutze dafür Variieren")
+    return raw
 
 
 @router.post("/images/{image_id}/actions", response=JobOut)
@@ -456,6 +479,11 @@ def run_action(request, image_id: int, data: ActionIn):
     remix = (data.remix_prompt or "").strip() or None
     if action.needs_input and not remix:
         raise HttpError(422, "Bitte einen Prompt mit --zoom angeben")
+    mask = None
+    if action.needs_mask:
+        if not data.mask:
+            raise HttpError(422, "Bitte einen Bereich markieren")
+        mask = ContentFile(_decode_mask(data.mask), name="mask.png")
     if remix:
         errors = validate_zoom(remix)
         if errors:
@@ -465,7 +493,7 @@ def run_action(request, image_id: int, data: ActionIn):
     job = _create_job(
         request.user, Job.Kind.ACTION, parent=image, action_custom_id=action.custom_id,
         action_label=action.label, remix_prompt=remix, prompt_final=remix or image.prompt_final,
-        prompt_text=remix or image.prompt_final,
+        prompt_text=remix or image.prompt_final, mask=mask,
     )
     return JobOut.of(job)
 

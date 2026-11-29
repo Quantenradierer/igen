@@ -1,0 +1,59 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { t } from '../i18n/de'
+import { api } from '../lib/api'
+
+/** MJ /info embed → rows of [label, value]. */
+function parseInfo(text: string): [string, string][] {
+  return text
+    .split('\n')
+    .map((line) => line.match(/^\*\*(.+?)\*\*:\s*(.*)$/))
+    .filter((m): m is RegExpMatchArray => Boolean(m))
+    .map((m) => [m[1], m[2].replace(/<t:(\d+)>/g, (_, s) => new Date(Number(s) * 1000).toLocaleDateString('de-DE'))])
+}
+
+export default function InfoPage() {
+  const qc = useQueryClient()
+  const info = useQuery({
+    queryKey: ['info'],
+    queryFn: api.info,
+    refetchInterval: (q) => (q.state.data?.refreshing ? 2000 : false),
+  })
+  const refresh = useMutation({
+    mutationFn: api.refreshInfo,
+    onSuccess: (data) => { qc.setQueryData(['info'], data); qc.invalidateQueries({ queryKey: ['jobs'] }) },
+  })
+  const data = info.data
+  const busy = refresh.isPending || data?.refreshing
+
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-4">
+      <div className="card">
+        <div className="mb-3 flex items-center justify-between">
+          <h1 className="text-lg font-semibold">{t.info.title}</h1>
+          <button className="btn" disabled={busy} onClick={() => refresh.mutate()}>
+            {busy ? t.info.refreshing : t.info.refresh}
+          </button>
+        </div>
+        {data?.text ? (
+          <>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              {parseInfo(data.text).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted">{k}</dt>
+                  <dd className={k.startsWith('Fast Time') ? 'font-semibold text-accent' : ''}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-xs text-muted">
+              {t.info.fetched}: {new Date(data.fetched_at!).toLocaleString('de-DE')}
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-muted">{t.info.never}</p>
+        )}
+        {refresh.error && <p className="mt-2 text-sm text-red-400">{refresh.error.message}</p>}
+      </div>
+      {data && <p className="text-sm text-muted">igen: {t.info.queue(data.active_jobs, data.queued_jobs)}</p>}
+    </div>
+  )
+}

@@ -69,7 +69,7 @@ export const t = {
     simple: 'Einfach',
     pro: 'Profi',
     greeting: 'Was möchtest du erstellen?',
-    greetingHint: 'Beschreib in eigenen Worten, was du dir vorstellst. Ich mache daraus einen Vorschlag – mit „Bild erstellen“ geht’s los, und danach kannst du jederzeit Änderungen wünschen.',
+    greetingHint: 'Beschreib in eigenen Worten, was du sehen möchtest – ich erstelle das Bild sofort. Danach kannst du jederzeit Änderungen wünschen, z. B. „mach es blau“ oder „nochmal, aber nachts“.',
     startersLabel: 'Ideen zum Loslegen',
     starters: [
       'Ein gemütliches Café an einem verregneten Abend',

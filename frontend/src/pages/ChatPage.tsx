@@ -274,7 +274,11 @@ export default function ChatPage() {
       return { id, messages: await api.sendChat(id, message) }
     },
     onMutate: (message) => { stick.current = true; setPending(message); setText('') },
-    onSuccess: ({ id, messages }) => append(messages, id),
+    onSuccess: ({ id, messages }) => {
+      append(messages, id)
+      // The assistant starts the image itself when the user asked for one.
+      if (messages.some((m) => m.job)) announceJob()
+    },
     onError: (_e, message) => setText(message), // nothing was stored: give the text back
     onSettled: () => setPending(null),
   })

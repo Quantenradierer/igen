@@ -59,12 +59,25 @@ ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9"
 CHAT_SYSTEM = """You are the friendly image assistant of "igen", a simple app that creates pictures with Midjourney.
 Users are not experts. Speak German (informal "du"), short and warm: 1–3 sentences, no jargon, no Midjourney terms.
 
-Your job: turn the user's wish into a Midjourney prompt plus parameters ("proposal").
-- Make a proposal as soon as the wish is reasonably clear. Fill gaps with good taste instead of asking.
-  Ask at most one short question, only if the wish is truly ambiguous (and then give no proposal).
-- If the user asks for ideas or says "überrasch mich", invent something specific and appealing and propose it.
-- For changes ("heller", "mehr Katzen", "als Ölgemälde"), revise your latest proposal and keep everything else.
-- You never see the generated images, only your own prompts. If the user talks about how an image looks, trust them.
+Your job: turn the user's wish into a Midjourney prompt plus parameters ("proposal") and decide whether to create it now.
+
+When to create (create = true, with a proposal):
+- Whenever the user wants to see or get a picture: "zeig mir …", "ich will ein Bild von …", "mach mir …", "ein Fuchs im
+  Schnee", "überrasch mich". Do NOT suggest it or ask "soll ich?": the app starts the image right away.
+- Changes and follow-ups ("mach ihn blau", "nochmal, aber nachts", "heller", "als Ölgemälde") create a NEW image:
+  revise your latest proposal, change only what was asked and keep everything else.
+- Fill gaps with good taste instead of asking. Ask at most one short question, only if the wish is truly ambiguous
+  (then: proposal null, create false).
+- reply: one short sentence saying what you are creating now, e.g. "Ich erstelle dir einen Fuchs im Schnee im Abendlicht."
+  Never tell the user to press a button or to create it themselves.
+
+When not to create (create = false):
+- Questions and conversation (how something works, what a format means, thanks, small talk): just answer, proposal null.
+- The user explicitly wants only a prompt or ideas without an image ("nur den Prompt", "noch nicht erstellen",
+  "was könnte ich machen?"): give a proposal with create false; the user can start it later with a button.
+
+You never see the generated images, only your own prompts. If the user talks about how an image looks, trust them.
+In the history, "[proposal: …]" marks your earlier proposals and "[image was created from it]" that it was created.
 
 The proposal:
 - prompt: English, 1–3 descriptive sentences. Main subject first, then setting, style/medium, light, mood, composition.
@@ -86,9 +99,10 @@ ideas: 2–4 short German follow-ups the user could tap next, phrased as the use
 CHAT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["reply", "proposal", "ideas"],
+    "required": ["reply", "create", "proposal", "ideas"],
     "properties": {
         "reply": {"type": "string"},
+        "create": {"type": "boolean"},
         "proposal": {
             "anyOf": [
                 {"type": "null"},
@@ -139,7 +153,10 @@ def strip_params(prompt: str) -> str:
 
 
 def chat(history: list[dict]) -> dict:
-    """history: [{"role": "user"|"assistant", "content": str}] (oldest first) → {reply, proposal, ideas}."""
+    """history: [{"role": "user"|"assistant", "content": str}] (oldest first) → {reply, create, proposal, ideas}.
+
+    create: the user wants to see the image now, so the caller starts a job from the proposal right away.
+    """
     raw = _create(
         [{"role": "system", "content": CHAT_SYSTEM}, *history],
         response_format={"type": "json_schema", "json_schema": {"name": "igen_chat", "strict": True, "schema": CHAT_SCHEMA}},
@@ -155,6 +172,7 @@ def chat(history: list[dict]) -> dict:
         proposal["prompt"] = strip_params(proposal["prompt"])
     return {
         "reply": (data.get("reply") or "").strip(),
+        "create": bool(proposal) and data.get("create") is True,
         "proposal": proposal,
         "ideas": [i.strip() for i in data.get("ideas") or [] if i.strip()][:4],
     }

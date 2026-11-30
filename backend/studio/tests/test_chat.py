@@ -22,16 +22,24 @@ def client(anna):  # noqa: F811
     return c
 
 
+class FakeLlm(list):
+    """Records the histories sent to llm.chat and returns ``answer`` (a proposal without "create" by default)."""
+
+    def __init__(self):
+        super().__init__()
+        self.answer = {"reply": "Gern!", "create": False, "proposal": PROPOSAL, "ideas": ["Bei Nacht"]}
+
+    def __call__(self, history):
+        self.append(history)
+        proposal = self.answer["proposal"]
+        return {**self.answer, "proposal": dict(proposal) if proposal else None}
+
+
 @pytest.fixture
 def fake_llm(monkeypatch):
-    calls = []
-
-    def fake(history):
-        calls.append(history)
-        return {"reply": "Gern!", "proposal": dict(PROPOSAL), "ideas": ["Bei Nacht"]}
-
+    fake = FakeLlm()
     monkeypatch.setattr(llm, "chat", fake)
-    return calls
+    return fake
 
 
 def post(c, url, data=None):
@@ -77,6 +85,69 @@ def test_chat_flow_send_and_create(client, fake_llm, anna):  # noqa: F811
     history = fake_llm[-1]
     assert history[-1] == {"role": "user", "content": "heller"}
     assert "[proposal:" in history[1]["content"] and "image was created" in history[1]["content"]
+
+
+def test_image_wish_starts_job_right_away(client, fake_llm, anna):  # noqa: F811
+    fake_llm.answer = {"reply": "Ich erstelle dir ein Café im Regen.", "create": True, "proposal": PROPOSAL, "ideas": []}
+    chat = post(client, "/api/chats").json()
+    messages = post(client, f"/api/chats/{chat['id']}/messages", {"text": "Zeig mir ein Café im Regen"}).json()
+    reply = messages[1]
+    assert reply["text"] == "Ich erstelle dir ein Café im Regen."
+    job = Job.objects.get(pk=reply["job"]["id"])
+    assert job.kind == Job.Kind.IMAGINE and job.user == anna and job.status == Job.Status.QUEUED
+    assert job.prompt_text == "A cozy cafe in the rain" and job.params["ar"] == "16:9"
+
+    # Reloading the chat shows the job on the message.
+    detail = client.get(f"/api/chats/{chat['id']}").json()
+    assert detail["messages"][1]["job"]["id"] == job.pk
+
+    # The proposal was already used: the button endpoint refuses a second job.
+    assert post(client, f"/api/chats/{chat['id']}/messages/{reply['id']}/create").status_code == 409
+
+    # A follow-up ("mach es nachts") creates a new image from the revised proposal; the LLM sees the old one.
+    fake_llm.answer = {**fake_llm.answer, "proposal": {**PROPOSAL, "prompt": "A cozy cafe in the rain at night"}}
+    follow = post(client, f"/api/chats/{chat['id']}/messages", {"text": "nochmal, aber nachts"}).json()[1]
+    assert Job.objects.get(pk=follow["job"]["id"]).prompt_text == "A cozy cafe in the rain at night"
+    assert Job.objects.count() == 2
+    assert "A cozy cafe in the rain" in fake_llm[-1][1]["content"] and "image was created" in fake_llm[-1][1]["content"]
+
+
+def test_question_starts_no_job(client, fake_llm):
+    fake_llm.answer = {"reply": "16:9 ist ein Querformat.", "create": False, "proposal": None, "ideas": []}
+    chat = post(client, "/api/chats").json()
+    reply = post(client, f"/api/chats/{chat['id']}/messages", {"text": "Was heißt 16:9?"}).json()[1]
+    assert reply["job"] is None and reply["proposal"] is None
+    assert Job.objects.count() == 0
+
+
+def test_create_respects_permissions(client, fake_llm, anna):  # noqa: F811
+    """Auto-create goes through the normal checks: no turbo without permission, message kept with a retry option."""
+    from accounts.models import UserSettings
+
+    settings = UserSettings.for_user(anna)
+    settings.defaults = {"mode": "turbo"}
+    settings.save()
+    fake_llm.answer = {"reply": "Ich erstelle dir ein Café.", "create": True, "proposal": PROPOSAL, "ideas": []}
+    chat = post(client, "/api/chats").json()
+    res = post(client, f"/api/chats/{chat['id']}/messages", {"text": "Mach mir ein Café"})
+    assert res.status_code == 200
+    reply = res.json()[1]
+    assert reply["job"] is None and reply["proposal"]
+    assert "Turbo ist für dich nicht freigeschaltet" in reply["text"]
+    assert Job.objects.count() == 0
+    assert ChatMessage.objects.count() == 2
+
+
+def test_llm_chat_parses_create(monkeypatch):
+    answer = {"reply": " Ich erstelle es. ", "create": True, "proposal": PROPOSAL, "ideas": [" a ", ""]}
+    monkeypatch.setattr(llm, "_create", lambda messages, **extra: json.dumps(answer))
+    result = llm.chat([{"role": "user", "content": "zeig mir ein Café"}])
+    assert result["create"] is True and result["reply"] == "Ich erstelle es." and result["ideas"] == ["a"]
+    assert result["proposal"]["prompt"] == "A cozy cafe in the rain"
+
+    # "create" without a usable proposal is ignored.
+    answer.update(proposal={**PROPOSAL, "prompt": " "})
+    assert llm.chat([])["create"] is False
 
 
 def test_llm_failure_stores_nothing(client, monkeypatch):

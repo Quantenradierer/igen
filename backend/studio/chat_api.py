@@ -1,4 +1,7 @@
-"""Simple mode: chat with the LLM, which proposes prompt + parameters; one tap turns a proposal into a job.
+"""Simple mode: chat with the LLM, which writes prompt + parameters ("proposal").
+
+When the user wants to see an image the LLM sets ``create`` and the job starts immediately; a proposal
+without ``create`` (the user only asked for a prompt) can still be turned into a job with one tap.
 
 The LLM only ever sees text (the conversation and its own earlier proposals), never images.
 """
@@ -100,6 +103,17 @@ class SendIn(Schema):
     text: str
 
 
+CREATE_FAILED = "Das Bild konnte nicht gestartet werden"
+
+
+def _imagine(request, proposal: dict) -> studio.JobOut:
+    """An imagine job from a proposal through the normal create path (defaults, mode permission, prompt checks)."""
+    return studio.imagine(request, studio.ImagineIn(
+        text=llm.strip_params(proposal["prompt"]),
+        params=llm.proposal_params(proposal),
+    ))
+
+
 @router.post("/chats/{chat_id}/messages", response=list[MessageOut])
 def send(request, chat_id: int, data: SendIn):
     chat = _chat(request, chat_id)
@@ -122,6 +136,15 @@ def send(request, chat_id: int, data: SendIn):
             chat=chat, role=ChatMessage.Role.ASSISTANT, text=answer["reply"],
             proposal=answer["proposal"], ideas=answer["ideas"],
         )
+        if answer["create"] and answer["proposal"]:
+            # The user asked to see an image: start it right away (same validation as "Bild erstellen").
+            try:
+                with transaction.atomic():
+                    reply.job_id = _imagine(request, answer["proposal"]).id
+                reply.save(update_fields=["job"])
+            except HttpError as exc:  # e.g. banned word, turbo not allowed: keep the proposal, explain, offer retry
+                reply.text = f"{reply.text}\n\n{CREATE_FAILED}: {exc}".strip()
+                reply.save(update_fields=["text"])
         if not chat.title:
             chat.title = text[:120]
         chat.save()  # bumps updated_at
@@ -139,12 +162,7 @@ def create_from_proposal(request, chat_id: int, message_id: int):
         # A failed or cancelled job produced nothing (and cost nothing), so the proposal may be tried again.
         if message.job_id and message.job.status not in (Job.Status.FAILED, Job.Status.CANCELLED):
             raise HttpError(409, "Aus diesem Vorschlag wurde schon ein Bild erstellt")
-        proposal = message.proposal
-        job_out = studio.imagine(request, studio.ImagineIn(
-            text=llm.strip_params(proposal["prompt"]),
-            params=llm.proposal_params(proposal),
-        ))
-        message.job_id = job_out.id
+        message.job_id = _imagine(request, message.proposal).id
         message.save(update_fields=["job"])
         chat.save()
     return MessageOut.of(message)

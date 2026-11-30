@@ -124,7 +124,15 @@ All queries are scoped to `request.user`. Media served through an auth-checked v
 - **Einfach** (default, `/`): a chat with the LLM (`LLM_MODEL`, default gpt-6-luna with
   `LLM_REASONING_EFFORT=none`). It sees only text, never images. It answers in German and
   returns a structured proposal: an English prompt, a German summary, `ar`/`style_raw`/`stylize`/
-  `chaos`/`weird`/`no`, and 2–4 idea chips. "Bild erstellen" turns a proposal into an imagine job
+  `chaos`/`weird`/`no`, 2–4 idea chips and a `create` flag (structured JSON output, no keyword
+  matching). When the user wants to see an image ("zeig mir …", "mach mir …", follow-ups like
+  "mach ihn blau" / "nochmal, aber nachts", which revise the previous prompt), the LLM sets `create`,
+  replies with one short sentence ("Ich erstelle dir …") and the backend immediately starts an imagine
+  job from the proposal through the normal create path (user defaults, turbo permission, prompt checks);
+  the job is linked to the assistant message, so the chat shows progress and then the grid, also after
+  reloading. If the checks refuse it, the reason is appended to the reply and the proposal stays.
+  Questions and small talk get a plain answer; a proposal without `create` (the user explicitly wanted
+  only a prompt) keeps the "Bild erstellen" button, which turns it into a job
   (at most once per proposal; again only if that job failed or was cancelled). The grid shows "Lieblingsbild groß machen" (U) and "Ähnliche Bilder
   von" (V) buttons inline. Chats are stored per user (`Chat`, `ChatMessage`).
 - **Profi** (`/profi`): the full composer described below.

@@ -1,5 +1,5 @@
 # igen production stack. Configure via .env next to this file (see deploy/env.example).
-# Exposes nginx on ${IGEN_PORT:-8080}; put your TLS reverse proxy in front of it.
+# Exposes nginx on ${IGEN_BIND:-127.0.0.1}:${IGEN_PORT:-8080}; put your TLS reverse proxy in front of it.
 
 x-backend: &backend
   build: ./backend
@@ -38,7 +38,7 @@ services:
       - media:/data/media
       - static:/data/static
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8000/api/auth/csrf', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request,sys; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/api/auth/csrf', headers={'Host': 'localhost'}), timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -57,7 +57,7 @@ services:
     image: igen-frontend
     restart: unless-stopped
     ports:
-      - "${IGEN_PORT:-8080}:80"
+      - "${IGEN_BIND:-127.0.0.1}:${IGEN_PORT:-8080}:80"
     volumes:
       - media:/data/media:ro
       - static:/data/static:ro

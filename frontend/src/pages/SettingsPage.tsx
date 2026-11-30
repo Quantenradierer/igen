@@ -76,6 +76,7 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <h1 className="sr-only">{t.nav.settings}</h1>
       <Link to="/info" className="card flex items-center justify-between gap-3 hover:border-accent/60">
         <span>
           <span className="block font-semibold">{t.nav.info}</span>
@@ -83,7 +84,15 @@ export default function SettingsPage() {
         </span>
         <span aria-hidden="true" className="text-muted">›</span>
       </Link>
-      <div className="card flex flex-col gap-4">
+      {settings.isPending && <p className="text-muted" aria-busy="true">{t.common.loading}</p>}
+      {settings.isError && (
+        <div className="card flex flex-col items-start gap-3">
+          <p className="text-red-400" role="alert">{settings.error.message}</p>
+          <button className="btn" onClick={() => settings.refetch()}>{t.common.retry}</button>
+        </div>
+      )}
+      {/* Only once loaded: edits made before the stored values arrive would be overwritten. */}
+      {settings.isSuccess && <div className="card flex flex-col gap-4">
         <div>
           <h2 className="font-semibold">{t.settings.defaults}</h2>
           <p className="text-xs text-muted">{t.settings.defaultsHint}</p>
@@ -106,9 +115,9 @@ export default function SettingsPage() {
           <button className="btn-primary" disabled={save.isPending || !dirty} onClick={() => save.mutate()}>{t.settings.save}</button>
           {dirty ? <span className="text-sm text-amber-400">{t.settings.unsaved}</span>
             : save.isSuccess && <span className="text-sm text-muted" role="status">✓ {t.settings.saved}</span>}
-          {save.error && <span className="text-sm text-red-400">{save.error.message}</span>}
+          {save.error && <span className="text-sm text-red-400" role="alert">{save.error.message}</span>}
         </div>
-      </div>
+      </div>}
 
       <div className="card flex flex-col gap-2">
         <h2 className="font-semibold">{t.settings.presets}</h2>
@@ -117,9 +126,10 @@ export default function SettingsPage() {
         <PresetRow preset={null} onSaved={() => presets.refetch()} />
       </div>
 
-      <div className="flex justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link className="btn" to="/papierkorb"><Icon name="trash" className="h-4 w-4" /> {t.nav.trash}</Link>
-        <button className="btn" onClick={() => logout.mutate()}>{t.settings.logout} ({me.data?.username})</button>
+        <button className="btn" disabled={logout.isPending} onClick={() => logout.mutate()}>{t.settings.logout} ({me.data?.username})</button>
+        {logout.error && <p className="w-full text-sm text-red-400" role="alert">{logout.error.message}</p>}
       </div>
     </div>
   )

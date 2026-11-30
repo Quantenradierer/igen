@@ -94,8 +94,12 @@ function NavItem({ n, mobile }: { n: (typeof NAV)[number]; mobile: boolean }) {
 export default function App() {
   const me = useMe()
   const footer = useFooterHeight(me.isSuccess)
+  const location = useLocation()
   if (me.isPending) return <div className="p-8 text-muted" aria-busy="true">{t.common.loading}</div>
-  if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/anmelden" replace />
+  if (me.error instanceof ApiError && me.error.status === 401) {
+    // Come back here after logging in (e.g. a shared /bild/… link or a reopened PWA tab).
+    return <Navigate to="/anmelden" replace state={{ from: location.pathname + location.search }} />
+  }
   if (me.isError) {
     return (
       <div className="flex flex-col items-start gap-3 p-8">

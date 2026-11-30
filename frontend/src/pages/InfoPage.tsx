@@ -57,7 +57,7 @@ export default function InfoPage() {
             </p>
           </>
         ) : (
-          <p className="text-sm text-muted">{t.info.never}</p>
+          <p className="text-sm text-muted">{info.isPending ? t.common.loading : t.info.never}</p>
         )}
         {refresh.error && <p className="mt-2 text-sm text-red-400">{refresh.error.message}</p>}
       </div>
@@ -80,6 +80,12 @@ export default function InfoPage() {
         )}
         {personalize.error && <p className="mt-2 text-sm text-red-400">{personalize.error.message}</p>}
       </div>
+      {info.isError && (
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-red-400" role="alert">{info.error.message}</p>
+          <button className="btn btn-sm" onClick={() => info.refetch()}>{t.common.retry}</button>
+        </div>
+      )}
       {data && <p className="text-sm text-muted">igen: {t.info.queue(data.active_jobs, data.queued_jobs)}</p>}
     </div>
   )

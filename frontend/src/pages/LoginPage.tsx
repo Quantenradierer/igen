@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
 
@@ -11,6 +11,9 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const from = (useLocation().state as { from?: string } | null)?.from
+  // Only same-app paths: never navigate to another origin.
+  const target = from && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/anmelden') ? from : '/'
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -18,7 +21,7 @@ export default function LoginPage() {
     setError('')
     try {
       qc.setQueryData(['me'], await api.login(username, password))
-      navigate('/', { replace: true })
+      navigate(target, { replace: true })
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -38,7 +41,7 @@ export default function LoginPage() {
           <span className="label">{t.login.password}</span>
           <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
         <button className="btn-primary" disabled={busy || !username || !password}>{t.login.submit}</button>
         <p className="text-xs text-muted">{t.login.hint}</p>
       </form>

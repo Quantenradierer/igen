@@ -1,7 +1,7 @@
 /** All UI strings (German). */
 export const t = {
   appName: 'igen',
-  nav: { create: 'Erstellen', tools: 'Werkzeuge', gallery: 'Galerie', info: 'Midjourney-Konto', settings: 'Konto', trash: 'Papierkorb', main: 'Hauptnavigation' },
+  nav: { create: 'Erstellen', tools: 'Werkzeuge', gallery: 'Galerie', info: 'Midjourney-Konto', settings: 'Konto', trash: 'Papierkorb', main: 'Hauptnavigation', pro: 'Profi', image: 'Bild' },
   common: {
     loading: 'Lädt …',
     close: 'Schließen',
@@ -64,6 +64,7 @@ export const t = {
     open: 'Ansehen',
     active: (n: number) => `${n} läuft`,
     done: 'fertig',
+    failed: (n: number) => (n === 1 ? '1 fehlgeschlagen' : `${n} fehlgeschlagen`),
   },
   chat: {
     simple: 'Einfach',

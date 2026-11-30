@@ -83,6 +83,7 @@ export default function ActiveJobs({ compact = false }: { compact?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const userOpened = useRef(false)
   const open = data.filter(isOpen)
+  const failedCount = data.filter((j) => j.status === 'failed').length
 
   // Pages fire this after starting a job: show the tray briefly so the start is visible.
   useEffect(() => {
@@ -107,8 +108,10 @@ export default function ActiveJobs({ compact = false }: { compact?: boolean }) {
       <div className="border-t border-line bg-bg/95 px-3 backdrop-blur">
         <button className="flex min-h-11 w-full items-center justify-between text-sm" aria-expanded={expanded} onClick={() => { userOpened.current = !expanded; setExpanded(!expanded) }}>
           <span>
-            {t.jobs.title}: {open.length ? t.jobs.active(open.length) : t.jobs.done}
+            {t.jobs.title}: {open.length ? t.jobs.active(open.length) : failedCount ? '' : t.jobs.done}
             {open[0]?.status === 'running' && ` · ${open[0].progress}%`}
+            {/* A failure must not read as "fertig". */}
+            {failedCount > 0 && <span className="text-red-400">{open.length ? ' · ' : ''}{t.jobs.failed(failedCount)}</span>}
           </span>
           <span aria-hidden="true">{expanded ? '▾' : '▴'}</span>
         </button>

@@ -69,6 +69,20 @@ function Banners() {
   )
 }
 
+/** Browser/PWA task-switcher title per route. */
+const TITLES: [string, string][] = [
+  ['/profi', t.nav.pro], ['/werkzeuge', t.nav.tools], ['/galerie', t.nav.gallery], ['/papierkorb', t.nav.trash],
+  ['/bild/', t.nav.image], ['/info', t.nav.info], ['/einstellungen', t.nav.settings],
+]
+
+function useDocumentTitle() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const label = TITLES.find(([p]) => pathname.startsWith(p))?.[1] ?? t.nav.create
+    document.title = `${label} – ${t.appName}`
+  }, [pathname])
+}
+
 const isActive = (n: (typeof NAV)[number], path: string) =>
   (n.to === '/' ? path === '/' : path.startsWith(n.to)) || Boolean(n.also?.some((p) => path.startsWith(p)))
 
@@ -95,6 +109,7 @@ export default function App() {
   const me = useMe()
   const footer = useFooterHeight(me.isSuccess)
   const location = useLocation()
+  useDocumentTitle()
   if (me.isPending) return <div className="p-8 text-muted" aria-busy="true">{t.common.loading}</div>
   if (me.error instanceof ApiError && me.error.status === 401) {
     // Come back here after logging in (e.g. a shared /bild/… link or a reopened PWA tab).

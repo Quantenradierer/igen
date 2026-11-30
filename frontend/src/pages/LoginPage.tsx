@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
@@ -14,6 +14,8 @@ export default function LoginPage() {
   const from = (useLocation().state as { from?: string } | null)?.from
   // Only same-app paths: never navigate to another origin.
   const target = from && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/anmelden') ? from : '/'
+
+  useEffect(() => { document.title = `${t.login.title} – ${t.appName}` }, [])
 
   async function submit(e: FormEvent) {
     e.preventDefault()

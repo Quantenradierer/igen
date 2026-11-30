@@ -65,6 +65,13 @@ def test_chat_flow_send_and_create(client, fake_llm, anna):  # noqa: F811
     assert again.status_code == 409
     assert Job.objects.count() == 1
 
+    # A failed job produced nothing: the proposal may be tried again.
+    job.status = Job.Status.FAILED
+    job.save()
+    retry = post(client, f"/api/chats/{chat['id']}/messages/{messages[1]['id']}/create")
+    assert retry.status_code == 200 and retry.json()["job"]["id"] != job.pk
+    assert Job.objects.count() == 2
+
     # The follow-up sends history including the earlier proposal (text only).
     post(client, f"/api/chats/{chat['id']}/messages", {"text": "heller"})
     history = fake_llm[-1]
@@ -81,6 +88,17 @@ def test_llm_failure_stores_nothing(client, monkeypatch):
     res = post(client, f"/api/chats/{chat['id']}/messages", {"text": "Hallo"})
     assert res.status_code == 502
     assert ChatMessage.objects.count() == 0
+
+
+def test_unexpected_llm_error_is_not_shown(client, monkeypatch):
+    def boom(history):
+        raise ValueError("internal detail")
+
+    monkeypatch.setattr(llm, "chat", boom)
+    chat = post(client, "/api/chats").json()
+    res = post(client, f"/api/chats/{chat['id']}/messages", {"text": "Hallo"})
+    assert res.status_code == 502
+    assert "internal detail" not in res.json()["detail"]
 
 
 def test_chats_are_private(client, fake_llm, ben):  # noqa: F811

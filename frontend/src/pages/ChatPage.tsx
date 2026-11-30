@@ -1,11 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useNavigate, useSearchParams } from 'react-router'
+import Icon from '../components/Icon'
 import { t } from '../i18n/de'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { announceJob, useJob } from '../lib/hooks'
-import { isOpen, jobImageId, type Action, type ChatDetail, type ChatMessage, type Job, type Proposal } from '../lib/types'
+import { isOpen, jobImageId, type Action, type ChatDetail, type ChatMessage, type ChatSummary, type Job, type Proposal } from '../lib/types'
 import type { CreateState } from './CreatePage'
+
+/** Same limit as the backend (chat_api.MAX_MESSAGE). */
+const MAX_MESSAGE = 2000
+/** Unsent text survives navigation and the PWA being closed (per device). */
+const DRAFT_KEY = 'igen:chat-draft'
+
+function loadDraft(): string {
+  try {
+    return localStorage.getItem(DRAFT_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveDraft(text: string) {
+  try {
+    if (text) localStorage.setItem(DRAFT_KEY, text)
+    else localStorage.removeItem(DRAFT_KEY)
+  } catch {
+    /* private mode etc.: the draft just isn't kept */
+  }
+}
 
 /** "Einfach | Profi" switch shown on top of both create pages. */
 export function ModeSwitch() {
@@ -22,8 +45,8 @@ export function ModeSwitch() {
 /** Append messages to the cached chat (server returns only the new ones). */
 function useAppend(chatId: number | null) {
   const qc = useQueryClient()
-  return (messages: ChatMessage[]) => {
-    qc.setQueryData<ChatDetail>(['chat', chatId], (old) => {
+  return (messages: ChatMessage[], id = chatId) => {
+    qc.setQueryData<ChatDetail>(['chat', id], (old) => {
       if (!old) return old
       const ids = new Set(messages.map((m) => m.id))
       return { ...old, messages: [...old.messages.filter((m) => !ids.has(m.id)), ...messages] }
@@ -31,6 +54,8 @@ function useAppend(chatId: number | null) {
     qc.invalidateQueries({ queryKey: ['chats'] })
   }
 }
+
+const failed = (job: Job) => job.status === 'failed' || job.status === 'cancelled'
 
 // --- results ----------------------------------------------------------------------
 
@@ -40,7 +65,7 @@ function ChatImage({ chatId, imageId }: { chatId: number; imageId: number }) {
   const [started, setStarted] = useState('')
   const run = useMutation({
     mutationFn: (a: Action) => api.chatAction(chatId, imageId, a.custom_id),
-    onSuccess: (msg, a) => { append([msg]); setStarted(a.label); announceJob() },
+    onSuccess: (msg, a) => { append([msg]); setStarted(t.chat.actionLabel(a.label)); announceJob() },
   })
   if (!image) return <div className="aspect-square w-full max-w-md animate-pulse rounded-lg bg-bg" />
 
@@ -65,11 +90,13 @@ function ChatImage({ chatId, imageId }: { chatId: number; imageId: number }) {
       {rows.map((r) => (
         <div key={r.label} role="group" aria-label={r.label}>
           <div className="mb-1 text-xs text-muted">{r.label}</div>
-          <div className="flex gap-2">
+          <div className="flex max-w-md gap-2">
             {r.actions.map((a) => (
               <button
                 key={a.custom_id}
-                className={`btn min-w-12 flex-1 sm:flex-none ${a.used ? 'border-accent/60 text-accent' : ''}`}
+                className={`btn min-h-11 min-w-12 flex-1 sm:flex-none ${a.used ? 'border-accent/60 text-accent' : ''}`}
+                aria-label={t.chat.pickAria(r.label, a.label.slice(1))}
+                aria-pressed={a.used || undefined}
                 disabled={run.isPending || Boolean(started)}
                 onClick={() => run.mutate(a)}
               >
@@ -88,20 +115,22 @@ function ChatImage({ chatId, imageId }: { chatId: number; imageId: number }) {
 
 function JobResult({ chatId, initial }: { chatId: number; initial: Job }) {
   const job = useJob(initial.id).data ?? initial
-  if (job.status === 'failed' || job.status === 'cancelled') {
+  if (failed(job)) {
     return (
-      <p className="text-sm text-red-400">
+      <p className="text-sm text-red-400" role="alert">
         {job.error_title || job.status_label}
         {job.error_message && <span className="block text-xs text-muted">{job.error_message}</span>}
       </p>
     )
   }
   if (isOpen(job)) {
+    const label = job.status === 'queued' || job.mj_queued ? t.chat.queued : t.chat.working
     return (
-      <div className="flex w-full max-w-md flex-col gap-2" role="status">
+      // Not a live region: the percentage changes every 2 s and would flood screen readers.
+      <div className="flex w-full max-w-md flex-col gap-2">
         {job.preview ? <img src={job.preview} alt="" className="w-full rounded-lg opacity-80" /> : <div className="aspect-square w-full animate-pulse rounded-lg bg-bg" />}
-        <span className="text-sm text-muted">{job.status === 'queued' || job.mj_queued ? t.chat.queued : t.chat.working} {job.progress > 0 && `${job.progress}%`}</span>
-        <div className="h-1 overflow-hidden rounded bg-bg" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progress}>
+        <span className="text-sm text-muted">{label} {job.progress > 0 && `${job.progress}%`}</span>
+        <div className="h-1 overflow-hidden rounded bg-bg" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progress}>
           <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(job.progress, 3)}%` }} />
         </div>
       </div>
@@ -137,31 +166,37 @@ function proposalParams(p: Proposal): CreateState['params'] {
 
 function ProposalCard({ chatId, message }: { chatId: number; message: ChatMessage }) {
   const p = message.proposal!
+  const qc = useQueryClient()
   const append = useAppend(chatId)
   const navigate = useNavigate()
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings })
+  // Shares the cache entry JobResult polls, so this adds no requests.
+  const job = useJob(message.job?.id ?? null).data ?? message.job
   const create = useMutation({
     mutationFn: () => api.createFromProposal(chatId, message.id),
     onSuccess: (msg) => { append([msg]); announceJob() },
+    // e.g. 409 "already created" from another device: show the real state.
+    onError: () => qc.invalidateQueries({ queryKey: ['chat', chatId] }),
   })
+  const tags = chips(p)
+  const canCreate = !job || failed(job)
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-accent/40 bg-bg p-3">
-      <p className="text-sm font-medium">{p.summary}</p>
-      {chips(p).length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {chips(p).map((c) => <span key={c} className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">{c}</span>)}
-        </div>
+      <p className="text-sm font-medium break-words">{p.summary}</p>
+      {tags.length > 0 && (
+        <ul className="flex flex-wrap gap-1">
+          {tags.map((c) => <li key={c} className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">{c}</li>)}
+        </ul>
       )}
       <details className="text-xs text-muted">
-        <summary className="cursor-pointer">{t.chat.prompt}</summary>
-        <p className="mt-1 break-words">{p.prompt}</p>
+        <summary className="-my-1 cursor-pointer py-1">{t.chat.prompt}</summary>
+        <p className="mt-1 break-words select-all">{p.prompt}</p>
       </details>
-      {message.job ? (
-        <JobResult chatId={chatId} initial={message.job} />
-      ) : (
+      {message.job && <JobResult key={message.job.id} chatId={chatId} initial={message.job} />}
+      {canCreate && (
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-primary px-5 py-2.5" disabled={create.isPending} onClick={() => create.mutate()}>
-            {create.isPending ? t.create.sending : `✦ ${t.chat.create}`}
+          <button className="btn-primary min-h-11 px-5 py-2.5" disabled={create.isPending} onClick={() => create.mutate()}>
+            {create.isPending ? t.create.sending : `✦ ${job ? t.chat.tryAgain : t.chat.create}`}
           </button>
           <button
             className="btn btn-sm"
@@ -178,26 +213,28 @@ function ProposalCard({ chatId, message }: { chatId: number; message: ChatMessag
 
 // --- page -------------------------------------------------------------------------
 
-function Message({ chatId, message, last, onIdea }: { chatId: number; message: ChatMessage; last: boolean; onIdea: (s: string) => void }) {
-  if (message.role === 'user') {
-    return <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-accent/20 px-3 py-2 text-sm whitespace-pre-wrap">{message.text}</div>
-  }
+function UserBubble({ text }: { text: string }) {
+  return <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-accent/20 px-3 py-2 text-sm break-words whitespace-pre-wrap">{text}</div>
+}
+
+function Message({ chatId, message, last, busy, onIdea }: { chatId: number; message: ChatMessage; last: boolean; busy: boolean; onIdea: (s: string) => void }) {
+  if (message.role === 'user') return <UserBubble text={message.text} />
   if (message.role === 'result') {
     return (
       <div className="flex w-full flex-col gap-2 self-start">
-        <span className="text-xs text-muted">{message.text}</span>
+        <span className="text-xs text-muted">{t.chat.actionLabel(message.text)}</span>
         {message.job && <JobResult chatId={chatId} initial={message.job} />}
       </div>
     )
   }
   return (
     <div className="flex w-full max-w-xl flex-col gap-2 self-start">
-      {message.text && <p className="text-sm whitespace-pre-wrap">{message.text}</p>}
+      {message.text && <p className="text-sm break-words whitespace-pre-wrap">{message.text}</p>}
       {message.proposal && <ProposalCard chatId={chatId} message={message} />}
       {last && message.ideas.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t.chat.ideas}>
           {message.ideas.map((idea) => (
-            <button key={idea} className="btn btn-sm rounded-full" onClick={() => onIdea(idea)}>{idea}</button>
+            <button key={idea} className="btn btn-sm rounded-full text-left" disabled={busy} onClick={() => onIdea(idea)}>{idea}</button>
           ))}
         </div>
       )}
@@ -205,16 +242,25 @@ function Message({ chatId, message, last, onIdea }: { chatId: number; message: C
   )
 }
 
+/** Whether the page is scrolled (close to) the bottom. */
+const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120
+const toBottom = () => window.scrollTo({ top: document.documentElement.scrollHeight })
+
 export default function ChatPage() {
   const qc = useQueryClient()
+  const append = useAppend(null)
   const [search, setSearch] = useSearchParams()
   const chats = useQuery({ queryKey: ['chats'], queryFn: api.chats })
   const param = Number(search.get('c')) || null
   const chatId = param ?? chats.data?.[0]?.id ?? null
-  const chat = useQuery({ queryKey: ['chat', chatId], queryFn: () => api.chat(chatId!), enabled: chatId !== null })
-  const [text, setText] = useState('')
+  const chat = useQuery({ queryKey: ['chat', chatId], queryFn: () => api.chat(chatId!), enabled: chatId !== null, retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 })
+  const [text, setText] = useState(loadDraft)
   const [pending, setPending] = useState<string | null>(null)
-  const bottom = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  // Follow new content (messages, images finishing) while the user is at the bottom,
+  // but don't yank them down while they scroll back through older messages.
+  const stick = useRef(true)
   const coarse = window.matchMedia('(pointer: coarse)').matches
 
   const send = useMutation({
@@ -227,107 +273,166 @@ export default function ChatPage() {
       }
       return { id, messages: await api.sendChat(id, message) }
     },
-    onMutate: (message) => { setPending(message); setText('') },
-    onSuccess: ({ id, messages }) => {
-      qc.setQueryData<ChatDetail>(['chat', id], (old) => {
-        if (!old) return old
-        const ids = new Set(messages.map((m) => m.id))
-        return { ...old, messages: [...old.messages.filter((m) => !ids.has(m.id)), ...messages] }
-      })
-      qc.invalidateQueries({ queryKey: ['chats'] })
-    },
+    onMutate: (message) => { stick.current = true; setPending(message); setText('') },
+    onSuccess: ({ id, messages }) => append(messages, id),
     onError: (_e, message) => setText(message), // nothing was stored: give the text back
     onSettled: () => setPending(null),
   })
   const remove = useMutation({
-    mutationFn: () => api.deleteChat(chatId!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['chats'] }); setSearch({}, { replace: true }) },
+    mutationFn: (id: number) => api.deleteChat(id),
+    onSuccess: (_r, id) => {
+      // Drop it from the cache right away, otherwise the list still points at the deleted chat.
+      qc.setQueryData<ChatSummary[]>(['chats'], (old) => old?.filter((c) => c.id !== id))
+      qc.removeQueries({ queryKey: ['chat', id] })
+      qc.invalidateQueries({ queryKey: ['chats'] })
+      setSearch({}, { replace: true })
+    },
   })
 
   const fresh = Boolean(search.get('new'))
-  const messages = fresh ? [] : chat.data?.messages ?? []
-  const submit = (value: string) => { if (value.trim() && !send.isPending) send.mutate(value.trim()) }
+  const missing = !fresh && chat.error instanceof ApiError && chat.error.status === 404
+  const messages = fresh || missing ? [] : chat.data?.messages ?? []
+  const submit = (value: string) => { if (value.trim() && !send.isPending) send.mutate(value.trim().slice(0, MAX_MESSAGE)) }
+  const startNew = () => setSearch({ new: '1' }, { replace: true })
+
+  useEffect(() => saveDraft(text), [text])
+
+  // Grow the input with its content (up to max-h-40, then it scrolls).
+  useLayoutEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [text])
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length, pending])
+    const onScroll = () => { stick.current = nearBottom() }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  // Opening a chat starts at its newest message.
+  useEffect(() => { stick.current = true }, [chatId, fresh])
+
+  useEffect(() => {
+    const el = content.current
+    if (!el) return
+    const observer = new ResizeObserver(() => { if (stick.current) toBottom() })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.id
+  const remaining = MAX_MESSAGE - text.length
+
+  let body
+  if (chatId !== null && !fresh && chat.isPending) {
+    body = <p className="text-muted" aria-busy="true">{t.common.loading}</p>
+  } else if (!fresh && chat.isError) {
+    body = (
+      <div className="flex flex-col items-start gap-3 py-6" role="alert">
+        <p className={missing ? 'text-muted' : 'text-red-400'}>{missing ? t.chat.missing : chat.error.message}</p>
+        {missing
+          ? <button className="btn" onClick={startNew}>{t.chat.newChat}</button>
+          : <button className="btn" onClick={() => chat.refetch()}>{t.common.retry}</button>}
+      </div>
+    )
+  } else if (messages.length === 0 && !pending) {
+    body = (
+      <div className="flex flex-col gap-4 py-6">
+        <div>
+          <h1 className="text-2xl font-semibold">{t.chat.greeting}</h1>
+          <p className="mt-1 text-sm text-muted">{t.chat.greetingHint}</p>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label={t.chat.startersLabel}>
+          {t.chat.starters.map((s) => (
+            <button key={s} className="btn min-h-12 justify-start py-3 text-left" disabled={send.isPending} onClick={() => submit(s)}>{s}</button>
+          ))}
+        </div>
+      </div>
+    )
+  } else {
+    body = (
+      // role=log: screen readers announce new messages, not every change inside them.
+      <div className="flex flex-col gap-4" role="log" aria-relevant="additions">
+        {messages.map((m) => (
+          <Message key={m.id} chatId={chatId!} message={m} last={m.id === lastAssistant && !pending} busy={send.isPending} onIdea={submit} />
+        ))}
+        {pending && (
+          <>
+            <UserBubble text={pending} />
+            <p className="flex items-center gap-2 self-start text-sm text-muted" role="status">
+              <span className="flex gap-1" aria-hidden="true">
+                {[0, 150, 300].map((d) => <span key={d} className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${d}ms` }} />)}
+              </span>
+              {t.chat.thinking}
+            </p>
+          </>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <ModeSwitch />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 items-center gap-2">
           {!!chats.data?.length && (
             <select
               aria-label={t.chat.history}
-              className="input w-auto max-w-44 py-1.5 md:text-xs"
+              className="input w-auto max-w-44 min-w-0 py-1.5 md:text-xs"
               value={fresh ? '' : chatId ?? ''}
               onChange={(e) => setSearch(e.target.value ? { c: e.target.value } : { new: '1' }, { replace: true })}
             >
-              {fresh && <option value="">{t.chat.newChat}</option>}
+              {(fresh || missing) && <option value="">{t.chat.newChat}</option>}
               {chats.data.map((c) => <option key={c.id} value={c.id}>{c.title || t.chat.newChat}</option>)}
             </select>
           )}
-          <button className="btn btn-sm" disabled={fresh || !messages.length} onClick={() => setSearch({ new: '1' }, { replace: true })}>
-            ＋ {t.chat.newChat}
+          <button className="btn btn-sm" disabled={fresh || !messages.length} onClick={startNew}>
+            <Icon name="plus" className="h-4 w-4" /> {t.chat.newChat}
           </button>
           {!fresh && messages.length > 0 && (
-            <button className="btn btn-sm text-red-300" aria-label={t.chat.deleteChat} title={t.chat.deleteChat}
-              onClick={() => confirm(t.chat.confirmDelete) && remove.mutate()}>✕</button>
+            <button className="btn btn-sm text-red-300" aria-label={t.chat.deleteChat} title={t.chat.deleteChat} disabled={remove.isPending}
+              onClick={() => chatId !== null && confirm(t.chat.confirmDelete) && remove.mutate(chatId)}>
+              <Icon name="trash" className="h-4 w-4" />
+            </button>
           )}
         </div>
       </div>
+      {remove.error && <p className="text-sm text-red-400" role="alert">{remove.error.message}</p>}
 
-      {chatId !== null && !fresh && chat.isPending ? (
-        <p className="text-muted" aria-busy="true">{t.common.loading}</p>
-      ) : messages.length === 0 && !pending ? (
-        <div className="flex flex-col gap-4 py-6">
-          <div>
-            <h1 className="text-2xl font-semibold">{t.chat.greeting}</h1>
-            <p className="mt-1 text-sm text-muted">{t.chat.greetingHint}</p>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {t.chat.starters.map((s) => (
-              <button key={s} className="btn justify-start py-3 text-left" disabled={send.isPending} onClick={() => submit(s)}>{s}</button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-4" aria-live="polite">
-          {messages.map((m) => (
-            <Message key={m.id} chatId={chatId!} message={m} last={m.id === lastAssistant && !pending} onIdea={submit} />
-          ))}
-          {pending && (
-            <>
-              <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-accent/20 px-3 py-2 text-sm whitespace-pre-wrap">{pending}</div>
-              <p className="animate-pulse self-start text-sm text-muted" role="status">{t.chat.thinking}</p>
-            </>
-          )}
-        </div>
-      )}
-      {send.error && <p className="text-sm text-red-400" role="alert">{send.error.message}</p>}
-      <div ref={bottom} />
+      <div ref={content} className="flex flex-col gap-4">
+        {body}
+        {send.error && <p className="text-sm text-red-400" role="alert">{send.error.message}</p>}
+      </div>
 
       <form
-        className="sticky bottom-[calc(var(--footer-h,0px)+0.5rem)] z-10 flex items-end gap-2 rounded-xl border border-line bg-panel/95 p-2 shadow-lg shadow-black/40 backdrop-blur lg:bottom-4"
+        className="sticky bottom-[calc(var(--footer-h,0px)+0.5rem)] z-10 flex flex-col rounded-xl border border-line bg-panel/95 p-2 shadow-lg shadow-black/40 backdrop-blur focus-within:border-accent/70 lg:bottom-4"
         onSubmit={(e) => { e.preventDefault(); submit(text) }}
       >
-        <textarea
-          className="input max-h-40 min-h-11 flex-1 resize-none border-0 bg-transparent"
-          rows={Math.min(5, Math.max(1, text.split('\n').length))}
-          aria-label={t.chat.placeholder}
-          placeholder={t.chat.placeholder}
-          enterKeyHint="send"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            // Desktop: Enter sends, Shift+Enter is a new line. Phones keep Enter for new lines.
-            if (e.key === 'Enter' && !e.shiftKey && !coarse) { e.preventDefault(); submit(text) }
-          }}
-        />
-        <button className="btn-primary h-11 px-4" disabled={!text.trim() || send.isPending} aria-label={t.chat.send}>➤</button>
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={input}
+            className="input max-h-40 min-h-11 flex-1 resize-none border-0 bg-transparent"
+            rows={1}
+            maxLength={MAX_MESSAGE}
+            aria-label={t.chat.placeholder}
+            placeholder={t.chat.placeholder}
+            // Phones keep Enter for new lines, so their key must not promise "send".
+            enterKeyHint={coarse ? 'enter' : 'send'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Desktop: Enter sends, Shift+Enter is a new line. Phones keep Enter for new lines.
+              if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.nativeEvent.isComposing) { e.preventDefault(); submit(text) }
+            }}
+          />
+          <button type="submit" className="btn-primary h-11 w-11 shrink-0 px-0" disabled={!text.trim() || send.isPending} aria-label={t.chat.send} title={t.chat.send}>
+            <Icon name="send" className="h-5 w-5" />
+          </button>
+        </div>
+        {remaining < 200 && <p className="px-3 pt-1 text-xs text-muted" aria-live="polite">{t.chat.remaining(remaining)}</p>}
       </form>
     </div>
   )

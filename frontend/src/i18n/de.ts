@@ -69,7 +69,8 @@ export const t = {
     simple: 'Einfach',
     pro: 'Profi',
     greeting: 'Was möchtest du erstellen?',
-    greetingHint: 'Beschreib einfach in eigenen Worten, was du dir vorstellst – ich kümmere mich um den Rest.',
+    greetingHint: 'Beschreib in eigenen Worten, was du dir vorstellst. Ich mache daraus einen Vorschlag – mit „Bild erstellen“ geht’s los, und danach kannst du jederzeit Änderungen wünschen.',
+    startersLabel: 'Ideen zum Loslegen',
     starters: [
       'Ein gemütliches Café an einem verregneten Abend',
       'Handy-Hintergrund mit Bergen im Nebel',
@@ -92,7 +93,18 @@ export const t = {
     history: 'Frühere Chats',
     deleteChat: 'Chat löschen',
     confirmDelete: 'Diesen Chat löschen? Die Bilder bleiben in der Galerie.',
-    actionStarted: (label: string) => `${label} gestartet`,
+    actionStarted: (label: string) => `${label} – gestartet`,
+    /** U1 / V3 → readable text; anything else (other buttons) stays as it is. */
+    actionLabel: (label: string) => {
+      const m = /^([UV])(\d)$/.exec(label)
+      if (!m) return label
+      return m[1] === 'U' ? `Bild ${m[2]} groß` : `Ähnliche Bilder von Bild ${m[2]}`
+    },
+    pickAria: (group: string, n: string) => `${group}: Bild ${n}`,
+    tryAgain: 'Nochmal versuchen',
+    missing: 'Diesen Chat gibt es nicht mehr.',
+    ideas: 'Vorschläge zum Weiterschreiben',
+    remaining: (n: number) => `Noch ${n} Zeichen`,
     raw: 'fotorealistisch',
     format: (ar: string) => `Format ${ar}`,
     without: (no: string) => `ohne ${no}`,

@@ -121,8 +121,8 @@ All queries are scoped to `request.user`. Media served through an auth-checked v
 ## 7. Frontend (German)
 
 **Erstellen** has two modes:
-- **Einfach** (default, `/`): a chat with the LLM (`LLM_MODEL`, default gpt-5-mini with
-  `LLM_REASONING_EFFORT=minimal`). It sees only text, never images. It answers in German and
+- **Einfach** (default, `/`): a chat with the LLM (`LLM_MODEL`, default gpt-6-luna with
+  `LLM_REASONING_EFFORT=none`). It sees only text, never images. It answers in German and
   returns a structured proposal: an English prompt, a German summary, `ar`/`style_raw`/`stylize`/
   `chaos`/`weird`/`no`, and 2–4 idea chips. "Bild erstellen" turns a proposal into an imagine job
   (at most once per proposal). The grid shows "Lieblingsbild groß machen" (U) and "Ähnliche Bilder

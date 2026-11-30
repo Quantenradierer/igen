@@ -117,10 +117,10 @@ MJ_CHANNEL_ID = os.getenv("MJ_CHANNEL_ID", "")
 
 # --- LLM ----------------------------------------------------------------------
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai")
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-5-mini")
+LLM_MODEL = os.getenv("LLM_MODEL", "gpt-6-luna")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-# "minimal" keeps gpt-5-mini cheap and quick; empty for models without reasoning.
-LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "minimal")
+# "none" keeps gpt-6-luna cheap and quick; empty for models without reasoning.
+LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "none")
 CHAT_HISTORY_MESSAGES = int(os.getenv("CHAT_HISTORY_MESSAGES", "20"))
 
 # --- Runtime settings editable in admin ------------------------------------------

@@ -5,6 +5,7 @@ The LLM only ever sees text (the conversation and its own earlier proposals), ne
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from django.conf import settings
@@ -19,6 +20,7 @@ from . import api as studio
 from .models import Chat, ChatMessage, Job
 
 router = Router(tags=["chat"])
+log = logging.getLogger(__name__)
 
 MAX_MESSAGE = 2000
 
@@ -109,8 +111,11 @@ def send(request, chat_id: int, data: SendIn):
     history = _history(chat) + [{"role": "user", "content": text}]
     try:
         answer = llm.chat(history)
-    except Exception as exc:  # nothing is stored, so the user can simply send again
+    except llm.LlmError as exc:  # nothing is stored, so the user can simply send again
         raise HttpError(502, f"Der Assistent ist gerade nicht erreichbar: {exc}")
+    except Exception:  # provider errors are English and technical: log them, show a plain message
+        log.exception("chat LLM call failed")
+        raise HttpError(502, "Der Assistent ist gerade nicht erreichbar. Bitte gleich noch einmal senden.")
     with transaction.atomic():
         user_msg = ChatMessage.objects.create(chat=chat, role=ChatMessage.Role.USER, text=text)
         reply = ChatMessage.objects.create(
@@ -131,7 +136,8 @@ def create_from_proposal(request, chat_id: int, message_id: int):
         message = get_object_or_404(ChatMessage.objects.select_for_update(), pk=message_id, chat=chat)
         if not message.proposal:
             raise HttpError(422, "Diese Nachricht enthält keinen Vorschlag")
-        if message.job_id:
+        # A failed or cancelled job produced nothing (and cost nothing), so the proposal may be tried again.
+        if message.job_id and message.job.status not in (Job.Status.FAILED, Job.Status.CANCELLED):
             raise HttpError(409, "Aus diesem Vorschlag wurde schon ein Bild erstellt")
         proposal = message.proposal
         job_out = studio.imagine(request, studio.ImagineIn(

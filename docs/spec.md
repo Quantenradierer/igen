@@ -125,7 +125,7 @@ All queries are scoped to `request.user`. Media served through an auth-checked v
   `LLM_REASONING_EFFORT=none`). It sees only text, never images. It answers in German and
   returns a structured proposal: an English prompt, a German summary, `ar`/`style_raw`/`stylize`/
   `chaos`/`weird`/`no`, and 2–4 idea chips. "Bild erstellen" turns a proposal into an imagine job
-  (at most once per proposal). The grid shows "Lieblingsbild groß machen" (U) and "Ähnliche Bilder
+  (at most once per proposal; again only if that job failed or was cancelled). The grid shows "Lieblingsbild groß machen" (U) and "Ähnliche Bilder
   von" (V) buttons inline. Chats are stored per user (`Chat`, `ChatMessage`).
 - **Profi** (`/profi`): the full composer described below.
 

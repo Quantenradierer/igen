@@ -8,6 +8,11 @@
   --color-muted: #8b8b9a;
 }
 
+html {
+  /* Dark-only UI: native controls (select popups, checkboxes, scrollbars) follow it. */
+  color-scheme: dark;
+}
+
 html,
 body,
 #root {
@@ -23,15 +28,19 @@ body {
 
 @utility btn {
   @apply inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-panel px-3 py-2 text-sm transition hover:border-accent/60 disabled:cursor-not-allowed disabled:opacity-40;
+  /* Touch: at least 44px high tap targets. */
+  @media (pointer: coarse) {
+    @apply min-h-11;
+  }
 }
 @utility btn-primary {
   @apply btn border-accent bg-accent font-semibold text-black hover:bg-accent/90;
 }
 @utility btn-sm {
   @apply px-2 py-1 text-xs;
-  /* Touch: at least 40px high tap targets. */
+  /* Touch: at least 44px high tap targets. */
   @media (pointer: coarse) {
-    @apply min-h-10 px-3;
+    @apply min-h-11 px-3;
   }
 }
 @utility input {

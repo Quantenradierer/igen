@@ -209,7 +209,7 @@ export default function CreatePage() {
         {/* Phones: collapsed behind one toggle so the prompt and button stay close together. */}
         <button
           type="button"
-          className="flex min-h-10 w-full items-center justify-between text-sm sm:hidden"
+          className="flex min-h-11 w-full items-center justify-between text-sm sm:hidden"
           aria-expanded={showRefs}
           onClick={() => setShowRefs(!showRefs)}
         >

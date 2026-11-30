@@ -251,7 +251,7 @@ export default function ToolsPage() {
             key={x}
             role="tab"
             aria-selected={tab === x}
-            className={`btn min-h-10 px-1 max-sm:text-[11px] ${tab === x ? 'border-accent text-accent' : ''}`}
+            className={`btn min-h-11 px-1 max-sm:text-[11px] ${tab === x ? 'border-accent text-accent' : ''}`}
             onClick={() => setSearch({ tab: x }, { replace: true })}
           >
             {t.tools[x]}

@@ -8,7 +8,7 @@ function FieldInput({ field, params, onChange }: { field: Field; params: Params;
   const set = (v: unknown) => onChange({ ...params, [field.key]: v })
   if (field.type === 'bool') {
     return (
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
         <input type="checkbox" checked={Boolean(value)} onChange={(e) => set(e.target.checked)} className="accent-accent" />
         {field.label}
       </label>
@@ -87,7 +87,7 @@ export default function ParamForm({
             ))}
           </div>
         )}
-        <button type="button" className="ml-auto min-h-10 text-sm text-accent" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+        <button type="button" className="ml-auto min-h-11 text-sm text-accent" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
           {t.create.advanced} {advanced ? '▾' : '▸'}
         </button>
       </div>

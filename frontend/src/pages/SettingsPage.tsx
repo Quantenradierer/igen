@@ -94,11 +94,11 @@ export default function SettingsPage() {
           <input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={suffix} onChange={(e) => setSuffix(e.target.value)} />
           <span className="text-xs text-muted">{t.settings.suffixHint}</span>
         </label>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input type="checkbox" className="accent-accent" checked={translate} onChange={(e) => setTranslate(e.target.checked)} />
           {t.settings.translateDefault}
         </label>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input type="checkbox" className="accent-accent" checked={improve} onChange={(e) => setImprove(e.target.checked)} />
           {t.settings.improveDefault}
         </label>

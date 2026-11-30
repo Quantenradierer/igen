@@ -114,10 +114,11 @@ function GalleryPicker({ open, onClose, onPick }: {
   return (
     <Dialog open={open} onClose={onClose} title={t.assets.pickTitle} sheet>
       {!data && <p className="pb-4 text-sm text-muted" aria-busy="true">{t.common.loading}</p>}
+      {data && !data.items.length && <p className="pb-4 text-sm text-muted">{t.gallery.empty}</p>}
       <div className="grid grid-cols-3 gap-2 pb-4 sm:max-h-[60vh] sm:grid-cols-4">
         {data?.items.map((img) =>
           img.kind === 'grid' && img.quadrants.length === 4 ? (
-            <div key={img.id} className="grid grid-cols-2 gap-px overflow-hidden rounded-lg">
+            <div key={img.id} role="group" aria-label={img.prompt} className="grid grid-cols-2 gap-px overflow-hidden rounded-lg">
               {img.quadrants.map((q, i) => (
                 <button key={q} type="button" aria-label={t.detail.quadrant(i + 1)} onClick={() => onPick(img.id, i + 1)}>
                   <img src={q} alt="" className="aspect-square w-full object-cover hover:opacity-80" />
@@ -125,7 +126,7 @@ function GalleryPicker({ open, onClose, onPick }: {
               ))}
             </div>
           ) : (
-            <button key={img.id} type="button" onClick={() => onPick(img.id)}>
+            <button key={img.id} type="button" aria-label={img.prompt} onClick={() => onPick(img.id)}>
               <img src={img.thumbnail} alt="" className="aspect-square w-full rounded-lg object-cover hover:opacity-80" />
             </button>
           ),

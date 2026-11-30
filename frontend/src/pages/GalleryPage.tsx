@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import Icon from '../components/Icon'
 import { t } from '../i18n/de'
@@ -45,6 +45,22 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
     if (next.version) q.v = next.version
     setParams(q, { replace: true })
   }
+
+  const filtered = Boolean(filters.search || filters.favorite || filters.kind || filters.ar || filters.version)
+
+  // Load the next page automatically when the end of the list scrolls into view (the button stays as fallback).
+  const sentinel = useRef<HTMLDivElement>(null)
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el || !hasNextPage) return
+    const observer = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting && !isFetchingNextPage) fetchNextPage() },
+      { rootMargin: '600px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   // URL changed from outside (e.g. nav link without ?q): follow it.
   useEffect(() => setSearch(filters.search ?? ''), [filters.search])
@@ -105,14 +121,25 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
         </div>
       )}
 
-      {query.isPending && <p className="text-muted" aria-busy="true">{t.common.loading}</p>}
+      {query.isPending && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" aria-busy="true" aria-label={t.common.loading}>
+          {Array.from({ length: 8 }, (_, i) => <div key={i} className="aspect-square animate-pulse rounded-lg bg-panel" />)}
+        </div>
+      )}
       {query.isError && (
         <div className="flex items-center gap-3">
           <p className="text-red-400">{query.error.message}</p>
           <button className="btn btn-sm" onClick={() => query.refetch()}>{t.common.retry}</button>
         </div>
       )}
-      {query.isSuccess && !images.length && <p className="text-muted">{trash ? t.trash.empty : t.gallery.empty}</p>}
+      {query.isSuccess && !images.length && (
+        <div className="flex flex-col items-start gap-3 py-6">
+          <p className="text-muted">{trash ? t.trash.empty : filtered ? t.gallery.noMatch : t.gallery.empty}</p>
+          {!trash && (filtered
+            ? <button className="btn" onClick={() => { setSearch(''); setParams({}, { replace: true }) }}>{t.gallery.resetFilters}</button>
+            : <Link className="btn-primary" to="/">{t.gallery.createFirst}</Link>)}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         {images.map((img) => (
@@ -120,8 +147,8 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
             <Link to={`/bild/${img.id}`}>
               <img src={img.thumbnail} alt={img.prompt} loading="lazy" className="aspect-square w-full object-cover transition group-hover:scale-[1.02]" />
             </Link>
-            {img.favorite && <span className="absolute top-1 left-1 text-amber-300">★</span>}
-            {img.kind === 'single' && <span className="absolute top-1 right-1 rounded bg-black/60 px-1 text-[10px]">1×</span>}
+            {img.favorite && <span className="pointer-events-none absolute top-1 left-1 text-amber-300 drop-shadow" title={t.gallery.favorites} aria-hidden="true">★</span>}
+            {img.kind === 'single' && <span className="pointer-events-none absolute top-1 right-1 rounded bg-black/60 px-1 text-[10px]" title={t.gallery.singles} aria-hidden="true">1×</span>}
             {trash && (
               <button className="btn btn-sm absolute right-1 bottom-1" onClick={() => restore.mutate(img.id)}>{t.detail.restore}</button>
             )}
@@ -129,10 +156,12 @@ export default function GalleryPage({ trash = false }: { trash?: boolean }) {
         ))}
       </div>
 
-      {query.hasNextPage && (
-        <button className="btn self-center" disabled={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>
-          {t.gallery.more}
-        </button>
+      {hasNextPage && (
+        <div ref={sentinel} className="self-center">
+          <button className="btn" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
+            {isFetchingNextPage ? t.common.loading : t.gallery.more}
+          </button>
+        </div>
       )}
     </div>
   )

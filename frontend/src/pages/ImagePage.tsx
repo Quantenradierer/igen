@@ -5,7 +5,7 @@ import Dialog, { DialogFooter } from '../components/Dialog'
 import Icon from '../components/Icon'
 import RegionEditor from '../components/RegionEditor'
 import { t } from '../i18n/de'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import type { Action, ImageDetail } from '../lib/types'
 import type { CreateState } from './CreatePage'
 
@@ -17,6 +17,14 @@ function rowOf(a: Action): (typeof ROWS)[number] {
   if (a.custom_id.includes('::upsample::')) return 'upsample'
   if (a.custom_id.includes('::variation::')) return 'variation'
   return 'reroll'
+}
+
+/** U1 / V3 show only the number under their group label, pan buttons only an arrow: give them a readable name. */
+function actionAria(row: (typeof ROWS)[number], a: Action): string | undefined {
+  const used = a.used ? ` (${t.detail.used})` : ''
+  if (row === 'upsample' || row === 'variation') return `${t.chat.actionLabel(a.label)}${used}`
+  if (row === 'pan' && t.detail.pan[a.label]) return `${t.detail.groups.pan}: ${t.detail.pan[a.label]}${used}`
+  return a.used ? `${a.label}${used}` : undefined
 }
 
 function ActionButtons({ image, busy, pressed, onAction }: {
@@ -35,14 +43,15 @@ function ActionButtons({ image, busy, pressed, onAction }: {
             {actions.map((a) => (
               <button
                 key={a.custom_id}
+                aria-label={actionAria(row, a)}
                 className={`btn min-w-12 ${a.used ? 'border-accent/60 text-accent' : ''}`}
                 disabled={!a.available || image.deleted || busy}
                 aria-busy={pressed === a.custom_id}
                 title={!a.available ? t.detail.soon : a.used ? t.detail.used : undefined}
                 onClick={() => onAction(a)}
               >
-                {pressed === a.custom_id ? '…' : a.label}
-                {a.used && pressed !== a.custom_id && <span aria-label={t.detail.used}>✓</span>}
+                {pressed === a.custom_id ? '…' : row === 'upsample' || row === 'variation' ? a.label.slice(1) : a.label}
+                {a.used && pressed !== a.custom_id && <span aria-hidden="true">✓</span>}
               </button>
             ))}
           </div>
@@ -100,7 +109,7 @@ export default function ImagePage() {
     if (data) qc.setQueryData(['image', id], data)
     qc.invalidateQueries({ queryKey: ['images'] })
   }
-  const favorite = useMutation({ mutationFn: (v: boolean) => api.setFavorite(id, v), onSuccess: refresh })
+  const favorite = useMutation({ mutationFn: (v: boolean) => api.setFavorite(id, v), onSuccess: (data) => refresh(data) })
   const trash = useMutation({ mutationFn: () => api.trash(id), onSuccess: () => { refresh(); navigate('/galerie') } })
   const restore = useMutation({ mutationFn: () => api.restore(id), onSuccess: refresh })
   const forever = useMutation({ mutationFn: () => api.deleteForever(id), onSuccess: () => { refresh(); navigate('/papierkorb') } })
@@ -121,7 +130,7 @@ export default function ImagePage() {
       setDialog(null)
       setRegion(null)
       setActionError('')
-      setStarted(action.label)
+      setStarted(t.chat.actionLabel(action.label))
       setCooldown(true)
       qc.invalidateQueries({ queryKey: ['jobs'] })
       window.dispatchEvent(new Event('igen:job-started'))
@@ -142,8 +151,28 @@ export default function ImagePage() {
     </button>
   )
 
-  if (error) return <div className="flex flex-col gap-3">{backButton}<p className="text-red-400">{error.message}</p></div>
-  if (!image) return <p className="text-muted" aria-busy="true">{t.common.loading}</p>
+  if (error) {
+    const gone = error instanceof ApiError && error.status === 404
+    return (
+      <div className="flex flex-col items-start gap-3">
+        {backButton}
+        <p className={gone ? 'text-muted' : 'text-red-400'} role="alert">{gone ? error.message : `${t.detail.loadFailed} ${error.message}`}</p>
+        {gone
+          ? <Link className="btn" to="/galerie">{t.detail.toGallery}</Link>
+          : <button className="btn" onClick={() => qc.invalidateQueries({ queryKey: ['image', id] })}>{t.common.retry}</button>}
+      </div>
+    )
+  }
+  if (!image) {
+    return (
+      <div className="mx-auto flex max-w-5xl flex-col gap-3" aria-busy="true" aria-label={t.common.loading}>
+        {backButton}
+        <div className="aspect-square w-full animate-pulse rounded-xl bg-panel lg:w-3/5" />
+      </div>
+    )
+  }
+  // Errors of the smaller buttons (favourite, trash, use as reference …) – otherwise they'd fail silently.
+  const sideError = [favorite, trash, restore, forever, toAsset].find((m) => m.error)?.error?.message
 
   function onAction(action: Action) {
     if (run.isPending || cooldown) return
@@ -194,24 +223,25 @@ export default function ImagePage() {
             <button className="btn btn-sm" onClick={() => navigate('/profi', { state: { text: image.prompt_original || image.prompt, params: image.params } satisfies CreateState })}>
               {t.detail.reuse}
             </button>
-            <button className="btn btn-sm" onClick={() => favorite.mutate(!image.favorite)}>
+            <button className="btn btn-sm" aria-pressed={image.favorite} disabled={favorite.isPending} onClick={() => favorite.mutate(!image.favorite)}>
               {image.favorite ? `★ ${t.detail.unfavorite}` : `☆ ${t.detail.favorite}`}
             </button>
             <a className="btn btn-sm" href={`${image.url}?download=1`}>{t.detail.download}</a>
             {image.deleted ? (
               <>
-                <button className="btn btn-sm" onClick={() => restore.mutate()}>{t.detail.restore}</button>
-                <button className="btn btn-sm text-red-300" onClick={() => confirm(t.detail.confirmDelete) && forever.mutate()}>{t.detail.deleteForever}</button>
+                <button className="btn btn-sm" disabled={restore.isPending} onClick={() => restore.mutate()}>{t.detail.restore}</button>
+                <button className="btn btn-sm text-red-300" disabled={forever.isPending} onClick={() => confirm(t.detail.confirmDelete) && forever.mutate()}>{t.detail.deleteForever}</button>
               </>
             ) : (
-              <button className="btn btn-sm text-red-300" onClick={() => trash.mutate()}>{t.detail.delete}</button>
+              <button className="btn btn-sm text-red-300" disabled={trash.isPending} onClick={() => trash.mutate()}>{t.detail.delete}</button>
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <button className="btn btn-sm" onClick={() => toAsset.mutate('images')}>{t.detail.asImage}{enlarged ? ` (${enlarged})` : ''}</button>
-            <button className="btn btn-sm" onClick={() => toAsset.mutate('srefs')}>{t.detail.asSref}{enlarged ? ` (${enlarged})` : ''}</button>
+            <button className="btn btn-sm" disabled={toAsset.isPending} onClick={() => toAsset.mutate('images')}>{t.detail.asImage}{enlarged ? ` (${enlarged})` : ''}</button>
+            <button className="btn btn-sm" disabled={toAsset.isPending} onClick={() => toAsset.mutate('srefs')}>{t.detail.asSref}{enlarged ? ` (${enlarged})` : ''}</button>
           </div>
           {copied === false && <p className="text-xs text-red-400">{t.detail.copyFailed}</p>}
+          {sideError && <p className="text-sm text-red-400" role="alert">{sideError}</p>}
           {(image.prompt_translated || image.prompt_improved) && (
             <details className="text-xs text-muted">
               <summary className="cursor-pointer">{t.detail.original}</summary>
@@ -241,7 +271,7 @@ export default function ImagePage() {
             {image.parent && (
               <div>
                 <span className="label">{t.detail.parent}</span>
-                <Link to={`/bild/${image.parent.id}`} className="inline-block w-20">
+                <Link to={`/bild/${image.parent.id}`} className="inline-block w-20" aria-label={t.detail.parent}>
                   <img src={image.parent.thumbnail} alt="" className="rounded" />
                 </Link>
               </div>
@@ -282,7 +312,7 @@ export default function ImagePage() {
       <Dialog
         open={dialog !== null}
         onClose={() => setDialog(null)}
-        title={dialog?.action.needs_input ? t.detail.zoomTitle : `${t.detail.remixTitle} – ${dialog?.action.label ?? ''}`}
+        title={dialog?.action.needs_input ? t.detail.zoomTitle : `${t.detail.remixTitle} – ${t.chat.actionLabel(dialog?.action.label ?? '')}`}
       >
         {dialog && (
           <form

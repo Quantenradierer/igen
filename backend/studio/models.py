@@ -191,3 +191,36 @@ class MjInfo(models.Model):
     fetched_at = models.DateTimeField(null=True, blank=True)
     personalize_text = models.TextField(blank=True)
     personalize_fetched_at = models.DateTimeField(null=True, blank=True)
+
+
+class Chat(models.Model):
+    """Simple mode: a conversation with the LLM, which proposes prompts and parameters."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="chats")
+    title = models.CharField(max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self) -> str:
+        return self.title or f"Chat #{self.pk}"
+
+
+class ChatMessage(models.Model):
+    class Role(models.TextChoices):
+        USER = "user", "Benutzer"
+        ASSISTANT = "assistant", "Assistent"
+        RESULT = "result", "Ergebnis"  # a job started from the chat (e.g. upscale of a chat image)
+
+    chat = models.ForeignKey(Chat, on_delete=models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=10, choices=Role.choices)
+    text = models.TextField(blank=True)
+    proposal = models.JSONField(null=True, blank=True, help_text="Vorschlag des Assistenten: Prompt + Parameter")
+    ideas = models.JSONField(default=list, blank=True)
+    job = models.ForeignKey(Job, null=True, blank=True, on_delete=models.SET_NULL, related_name="chat_messages")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]

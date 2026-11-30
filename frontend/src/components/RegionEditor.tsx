@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../i18n/de'
 import { addLassoPoint, isUsable, renderMask, toImagePoint, tracePath, type Shape } from '../lib/mask'
+import { DialogFooter } from './Dialog'
 
 type Tool = 'rect' | 'lasso'
 
-/** Vary Region: mark areas on the image (rectangle / freehand lasso, mouse or touch) and edit the prompt. */
+/**
+ * Vary Region: mark areas on the image (rectangle / freehand lasso, mouse or touch) and edit the prompt.
+ * Meant for a full-screen <Dialog sheet>: the image takes the free height, actions stay pinned at the bottom.
+ */
 export default function RegionEditor({ src, width, height, prompt: initialPrompt, pending, error, onSubmit, onCancel }: {
   src: string
   width: number
@@ -17,9 +21,13 @@ export default function RegionEditor({ src, width, height, prompt: initialPrompt
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [tool, setTool] = useState<Tool>('rect')
-  const [shapes, setShapes] = useState<Shape[]>([])
+  // Every edit pushes the previous state, so "Rückgängig" also undoes "Alles löschen".
+  const [history, setHistory] = useState<Shape[][]>([[]])
+  const shapes = history[history.length - 1]
   const [draft, setDraft] = useState<Shape | null>(null)
   const [prompt, setPrompt] = useState(initialPrompt)
+  const [editPrompt, setEditPrompt] = useState(false)
+  const commit = (next: Shape[]) => setHistory([...history, next])
 
   // Redraw the overlay whenever shapes change or the canvas is resized.
   useEffect(() => {
@@ -54,6 +62,7 @@ export default function RegionEditor({ src, width, height, prompt: initialPrompt
     toImagePoint(e.clientX, e.clientY, canvasRef.current!.getBoundingClientRect(), width, height)
 
   function down(e: React.PointerEvent) {
+    if (!e.isPrimary) return // a second finger must not restart the shape
     e.preventDefault()
     canvasRef.current!.setPointerCapture(e.pointerId)
     const p = point(e)
@@ -61,31 +70,35 @@ export default function RegionEditor({ src, width, height, prompt: initialPrompt
   }
 
   function move(e: React.PointerEvent) {
-    if (!draft) return
+    if (!draft || !e.isPrimary) return
     const p = point(e)
     setDraft(draft.type === 'rect' ? { ...draft, to: p } : { ...draft, points: addLassoPoint(draft.points, p) })
   }
 
-  function up() {
-    if (draft && isUsable(draft)) setShapes([...shapes, draft])
+  function up(e: React.PointerEvent) {
+    if (!e.isPrimary) return
+    if (draft && isUsable(draft)) commit([...shapes, draft])
     setDraft(null)
   }
 
+  // Height left for the image on a phone sheet: header, toolbar, hint and footer take roughly 16rem.
+  const maxWidth = `min(100%, calc((100dvh - ${editPrompt ? 24 : 16}rem) * ${width / height}))`
+
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-1 flex-col gap-3"
       onSubmit={(e) => { e.preventDefault(); onSubmit(renderMask(shapes, width, height), prompt) }}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="toolbar">
         {(['rect', 'lasso'] as Tool[]).map((x) => (
-          <button key={x} type="button" className={`btn btn-sm ${tool === x ? 'border-accent text-accent' : ''}`} onClick={() => setTool(x)}>
+          <button key={x} type="button" aria-pressed={tool === x} className={`btn btn-sm ${tool === x ? 'border-accent text-accent' : ''}`} onClick={() => setTool(x)}>
             {x === 'rect' ? `▭ ${t.region.rect}` : `✎ ${t.region.lasso}`}
           </button>
         ))}
-        <button type="button" className="btn btn-sm" disabled={!shapes.length} onClick={() => setShapes(shapes.slice(0, -1))}>↶ {t.region.undo}</button>
-        <button type="button" className="btn btn-sm" disabled={!shapes.length} onClick={() => setShapes([])}>{t.region.clear}</button>
+        <button type="button" className="btn btn-sm" disabled={history.length < 2} onClick={() => setHistory(history.slice(0, -1))}>↶ {t.region.undo}</button>
+        <button type="button" className="btn btn-sm" disabled={!shapes.length} onClick={() => commit([])}>{t.region.clear}</button>
       </div>
-      <div className="relative mx-auto w-full select-none" style={{ maxWidth: `min(100%, calc(60vh * ${width / height}))` }}>
+      <div className="relative mx-auto w-full select-none" style={{ maxWidth }}>
         <img src={src} alt="" className="block w-full rounded-lg" draggable={false} style={{ aspectRatio: `${width} / ${height}` }} />
         <canvas
           ref={canvasRef}
@@ -98,12 +111,26 @@ export default function RegionEditor({ src, width, height, prompt: initialPrompt
         />
       </div>
       <p className="text-xs text-muted">{t.region.hint}</p>
-      <textarea className="input min-h-20" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-      {error && <p className="text-sm text-red-400">{error}</p>}
-      <div className="flex justify-end gap-2">
+      {editPrompt ? (
+        <textarea
+          className="input min-h-20"
+          value={prompt}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+      ) : (
+        <button type="button" className="self-start text-left text-sm text-accent" onClick={() => setEditPrompt(true)}>
+          ✎ {t.region.editPrompt}
+          <span className="line-clamp-1 text-xs text-muted">{prompt}</span>
+        </button>
+      )}
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      <DialogFooter>
         <button type="button" className="btn" onClick={onCancel}>{t.detail.cancel}</button>
-        <button className="btn-primary" disabled={!shapes.length || pending}>{t.detail.send}</button>
-      </div>
+        <button className="btn-primary" disabled={!shapes.length || pending}>{pending ? t.create.sending : t.detail.send}</button>
+      </DialogFooter>
     </form>
   )
 }

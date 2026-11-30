@@ -4,12 +4,13 @@ import { useLocation, useNavigate } from 'react-router'
 import { useMe } from '../App'
 import AssetPicker from '../components/AssetPicker'
 import ParamForm from '../components/ParamForm'
+import { ModeSwitch } from './ChatPage'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
 import { cleanParams } from '../lib/params'
 import type { Asset, Params } from '../lib/types'
 
-/** State another page can hand over via navigate('/', { state }). */
+/** State another page can hand over via navigate('/profi', { state }). */
 export type CreateState = { text?: string; params?: Params; images?: Asset[]; srefs?: Asset[] }
 
 type Suggestion = { kind: 'translate' | 'improve'; text: string }
@@ -42,6 +43,9 @@ export default function CreatePage() {
   const [srefs, setSrefs] = useState<Asset[]>(handed.srefs ?? [])
   const [oref, setOref] = useState<Asset[]>([])
   const [error, setError] = useState('')
+  const [started, setStarted] = useState(false)
+  const [showRefs, setShowRefs] = useState(Boolean(handed.images?.length || handed.srefs?.length))
+  const suggestionRef = useRef<HTMLDivElement>(null)
   const initialised = useRef(Boolean(handed.params))
 
   // Start from the user's defaults once they are loaded.
@@ -73,7 +77,11 @@ export default function CreatePage() {
       const res = kind === 'translate' ? await api.translate(text) : await api.improve(text)
       return { kind, text: res.text }
     },
-    onSuccess: setSuggestion,
+    onSuccess: (s) => {
+      setSuggestion(s)
+      // The suggestion box is at the top; on a phone the user just tapped the sticky button at the bottom.
+      requestAnimationFrame(() => suggestionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+    },
     onError: (e) => setError(e.message),
   })
 
@@ -89,7 +97,10 @@ export default function CreatePage() {
         sref_asset_ids: srefs.map((a) => a.id),
         oref_asset_id: oref[0]?.id ?? null,
       }),
+    onMutate: () => setStarted(false),
     onSuccess: () => {
+      setStarted(true)
+      window.dispatchEvent(new Event('igen:job-started'))
       qc.invalidateQueries({ queryKey: ['jobs'] })
       setOriginal('')
       setTranslated('')
@@ -108,19 +119,32 @@ export default function CreatePage() {
   }
 
   function onSubmit() {
+    if (!canSubmit || suggestion) return // also guards Ctrl/⌘+Enter against double sends
     setError('')
     if (suggestion) return setError(t.create.needsSuggestion)
-    const s = settings.data
     // Defaults "translate"/"improve" mean: produce a suggestion first, the user then decides.
     if (s?.translate_default && !translated) return llm.mutate('translate')
     if (s?.improve_default && !improved) return llm.mutate('improve')
     submit.mutate()
   }
 
-  const canSubmit = Boolean(text.trim() || images.length) && !submit.isPending && !preview.data?.errors.length
+  const canSubmit = Boolean(text.trim() || images.length) && !submit.isPending && !llm.isPending && !preview.data?.errors.length
+  // With translate/improve on by default the button first produces a suggestion – say so.
+  const s = settings.data
+  const submitLabel = submit.isPending || llm.isPending
+    ? t.create.sending
+    : suggestion
+      ? t.create.submit
+      : s?.translate_default && !translated
+        ? t.create.submitTranslate
+        : s?.improve_default && !improved
+          ? t.create.submitImprove
+          : t.create.submit
+  const refCount = images.length + srefs.length + oref.length
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <ModeSwitch />
       <div className="card flex flex-col gap-3">
         <label>
           <span className="label">{t.create.prompt}</span>
@@ -128,7 +152,10 @@ export default function CreatePage() {
             className="input min-h-28 resize-y"
             value={text}
             placeholder={t.create.placeholder}
-            onChange={(e) => { setText(e.target.value); setTranslated(''); setImproved('') }}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(e) => { setText(e.target.value); setTranslated(''); setImproved(''); setStarted(false); setError('') }}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onSubmit() }}
           />
         </label>
@@ -142,7 +169,8 @@ export default function CreatePage() {
           {llm.isPending && <span className="text-xs text-muted">…</span>}
           {!!presets.data?.length && (
             <select
-              className="input w-auto py-1 text-xs"
+              aria-label={t.create.preset}
+              className="input w-auto py-1 md:text-xs"
               value=""
               onChange={(e) => e.target.value && setText(`${text.trimEnd()} --${e.target.value}`)}
             >
@@ -152,10 +180,14 @@ export default function CreatePage() {
           )}
         </div>
         {suggestion && (
-          <div className="rounded-lg border border-accent/50 bg-bg p-3 text-sm">
+          <div ref={suggestionRef} className="rounded-lg border border-accent/50 bg-bg p-3 text-sm">
             <div className="label">{t.create.suggestion}</div>
             <textarea
               className="input min-h-20"
+              aria-label={t.create.suggestion}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={suggestion.text}
               onChange={(e) => setSuggestion({ ...suggestion, text: e.target.value })}
             />
@@ -173,10 +205,22 @@ export default function CreatePage() {
         )}
       </div>
 
-      <div className="card grid gap-4 sm:grid-cols-3">
-        <AssetPicker label={t.create.images} assets={images} onChange={setImages} max={5} />
-        <AssetPicker label={t.create.sref} assets={srefs} onChange={setSrefs} max={5} />
-        <AssetPicker label={t.create.oref} assets={oref} onChange={setOref} max={1} />
+      <div className="card">
+        {/* Phones: collapsed behind one toggle so the prompt and button stay close together. */}
+        <button
+          type="button"
+          className="flex min-h-10 w-full items-center justify-between text-sm sm:hidden"
+          aria-expanded={showRefs}
+          onClick={() => setShowRefs(!showRefs)}
+        >
+          <span>{t.create.references} ({refCount})</span>
+          <span aria-hidden="true">{showRefs ? '▾' : '▸'}</span>
+        </button>
+        <div className={`${showRefs ? 'grid' : 'hidden'} mt-3 gap-4 sm:mt-0 sm:grid sm:grid-cols-3`}>
+          <AssetPicker label={t.create.images} assets={images} onChange={setImages} max={5} />
+          <AssetPicker label={t.create.sref} assets={srefs} onChange={setSrefs} max={5} />
+          <AssetPicker label={t.create.oref} assets={oref} onChange={setOref} max={1} />
+        </div>
       </div>
 
       <div className="card">
@@ -184,17 +228,19 @@ export default function CreatePage() {
         <ParamForm params={params} onChange={setParams} canTurbo={Boolean(me.data?.can_turbo)} />
       </div>
 
-      <div className="card flex flex-col gap-3">
-        <div>
-          <span className="label">{t.create.finalPrompt}</span>
-          <code className="block min-h-6 text-sm break-words whitespace-pre-wrap text-accent">{preview.data?.prompt}</code>
-          {preview.data?.errors.map((e) => <p key={e} className="text-sm text-red-400">{e}</p>)}
-          {preview.data?.warnings.map((w) => <p key={w} className="text-sm text-amber-400">⚠ {w}</p>)}
-        </div>
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        <button className="btn-primary py-3" disabled={!canSubmit} onClick={onSubmit}>
-          {submit.isPending ? t.create.sending : t.create.submit}
-        </button>
+      <div className="card">
+        <span className="label">{t.create.finalPrompt}</span>
+        <code className="block min-h-6 text-sm break-words whitespace-pre-wrap text-accent">{preview.data?.prompt}</code>
+        {preview.data?.warnings.map((w) => <p key={w} className="text-sm text-amber-400">⚠ {w}</p>)}
+      </div>
+
+      {/* Sticky above the mobile footer (job tray + nav), so sending never needs scrolling. */}
+      <div className="sticky bottom-[calc(var(--footer-h,0px)+0.5rem)] z-10 -mx-1 flex flex-col gap-2 rounded-xl border border-line bg-panel/95 p-3 shadow-lg shadow-black/40 backdrop-blur lg:bottom-4">
+        {preview.data?.errors.map((e) => <p key={e} className="text-sm text-red-400" role="alert">{e}</p>)}
+        {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+        {suggestion && <p className="text-sm text-muted">{t.create.suggestionHint}</p>}
+        {started && !error && <p className="text-sm text-accent" role="status">✓ {t.create.started}</p>}
+        <button className="btn-primary py-3" disabled={!canSubmit || Boolean(suggestion)} onClick={onSubmit}>{submitLabel}</button>
       </div>
     </div>
   )

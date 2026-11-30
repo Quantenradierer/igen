@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import AssetPicker from '../components/AssetPicker'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
+import { announceJob as announce, useJob } from '../lib/hooks'
 import { shortenTokens, splitPrompt } from '../lib/prompt'
 import { isOpen, jobImageId, type Asset, type Job } from '../lib/types'
 import type { CreateState } from './CreatePage'
@@ -11,14 +12,6 @@ import type { CreateState } from './CreatePage'
 const TABS = ['blend', 'describe', 'shorten', 'show'] as const
 type Tab = (typeof TABS)[number]
 
-function useJob(id: number | null) {
-  return useQuery({
-    queryKey: ['job', id],
-    queryFn: () => api.job(id!),
-    enabled: id !== null,
-    refetchInterval: (q) => (q.state.data && !isOpen(q.state.data) ? false : 2000),
-  })
-}
 
 function JobState({ job }: { job: Job }) {
   if (job.status === 'failed') {
@@ -31,9 +24,9 @@ function JobState({ job }: { job: Job }) {
   }
   if (!isOpen(job)) return null
   return (
-    <div className="text-sm text-muted">
+    <div className="text-sm text-muted" role="status">
       {job.status === 'queued' ? t.jobs.queued(job.queue_position) : job.mj_queued ? t.jobs.mjQueued : t.tools.working}
-      <div className="mt-1 h-1 overflow-hidden rounded bg-bg">
+      <div className="mt-1 h-1 overflow-hidden rounded bg-bg" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progress}>
         <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(job.progress, 3)}%` }} />
       </div>
     </div>
@@ -46,7 +39,7 @@ function useUsePrompt() {
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings })
   return (prompt: string) => {
     const { text, params } = splitPrompt(prompt)
-    navigate('/', { state: { text, params: { ...settings.data?.defaults, ...params } } satisfies CreateState })
+    navigate('/profi', { state: { text, params: { ...settings.data?.defaults, ...params } } satisfies CreateState })
   }
 }
 
@@ -97,7 +90,8 @@ function BlendTool() {
   const [ar, setAr] = useState('')
   const [jobId, setJobId] = useState<number | null>(null)
   const job = useJob(jobId).data
-  const submit = useMutation({ mutationFn: () => api.blend(assets.map((a) => a.id), ar || undefined), onSuccess: (j) => setJobId(j.id) })
+  const onStarted = (j: Job) => { setJobId(j.id); announce() }
+  const submit = useMutation({ mutationFn: () => api.blend(assets.map((a) => a.id), ar || undefined), onSuccess: onStarted })
   return (
     <div className="card flex flex-col gap-4">
       <p className="text-sm text-muted">{t.tools.blendHint}</p>
@@ -128,13 +122,13 @@ function DescribeResult({ job }: { job: Job }) {
       text: splitPrompt(o).text, prompt_original: o, prompt_translated: '', prompt_improved: '',
       params: splitPrompt(o).params, image_asset_ids: [], sref_asset_ids: [], oref_asset_id: null,
     }))),
-    onSuccess: (jobs) => { setStarted(jobs.length); qc.invalidateQueries({ queryKey: ['jobs'] }) },
+    onSuccess: (jobs) => { setStarted(jobs.length); qc.invalidateQueries({ queryKey: ['jobs'] }); announce() },
   })
   return (
     <div className="flex flex-col gap-2">
       <Options options={options} />
       <div className="flex items-center gap-3">
-        <button className="btn btn-sm" disabled={all.isPending || started > 0} onClick={() => all.mutate()}>{t.tools.imagineAll}</button>
+        <button className="btn btn-sm" disabled={all.isPending || started > 0} onClick={() => confirm(t.tools.confirmAll(options.length)) && all.mutate()}>{t.tools.imagineAll}</button>
         {started > 0 && <span className="text-xs text-muted">{t.tools.started(started)}</span>}
         {all.error && <span className="text-xs text-red-400">{all.error.message}</span>}
       </div>
@@ -146,7 +140,8 @@ function DescribeTool() {
   const [assets, setAssets] = useState<Asset[]>([])
   const [jobId, setJobId] = useState<number | null>(null)
   const job = useJob(jobId).data
-  const submit = useMutation({ mutationFn: () => api.describe(assets[0].id), onSuccess: (j) => setJobId(j.id) })
+  const onStarted = (j: Job) => { setJobId(j.id); announce() }
+  const submit = useMutation({ mutationFn: () => api.describe(assets[0].id), onSuccess: onStarted })
   const busy = submit.isPending || (job && isOpen(job))
   return (
     <>
@@ -190,12 +185,22 @@ function ShortenTool() {
   const [text, setText] = useState('')
   const [jobId, setJobId] = useState<number | null>(null)
   const job = useJob(jobId).data
-  const submit = useMutation({ mutationFn: () => api.shorten(text), onSuccess: (j) => setJobId(j.id) })
+  const onStarted = (j: Job) => { setJobId(j.id); announce() }
+  const submit = useMutation({ mutationFn: () => api.shorten(text), onSuccess: onStarted })
   return (
     <>
       <div className="card flex flex-col gap-4">
         <p className="text-sm text-muted">{t.tools.shortenHint}</p>
-        <textarea className="input min-h-28" value={text} placeholder={t.create.placeholder} onChange={(e) => setText(e.target.value)} />
+        <textarea
+          className="input min-h-28"
+          aria-label={t.create.prompt}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={text}
+          placeholder={t.create.placeholder}
+          onChange={(e) => setText(e.target.value)}
+        />
         <button className="btn-primary self-start" disabled={!text.trim() || submit.isPending || (job && isOpen(job))} onClick={() => submit.mutate()}>
           {t.tools.shortenSubmit}
         </button>
@@ -212,11 +217,21 @@ function ShowTool() {
   const [value, setValue] = useState('')
   const [jobId, setJobId] = useState<number | null>(null)
   const job = useJob(jobId).data
-  const submit = useMutation({ mutationFn: () => api.show({ mj_job_id: value }), onSuccess: (j) => setJobId(j.id) })
+  const onStarted = (j: Job) => { setJobId(j.id); announce() }
+  const submit = useMutation({ mutationFn: () => api.show({ mj_job_id: value }), onSuccess: onStarted })
   return (
     <form className="card flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); submit.mutate() }}>
       <p className="text-sm text-muted">{t.tools.showHint}</p>
-      <input className="input" value={value} placeholder={t.tools.showPlaceholder} onChange={(e) => setValue(e.target.value)} />
+      <input
+        className="input"
+        aria-label={t.tools.showPlaceholder}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        value={value}
+        placeholder={t.tools.showPlaceholder}
+        onChange={(e) => setValue(e.target.value)}
+      />
       <button className="btn-primary self-start" disabled={!value.trim() || submit.isPending || (job && isOpen(job))}>{t.tools.showSubmit}</button>
       {submit.error && <p className="text-sm text-red-400">{submit.error.message}</p>}
       {job && <JobState job={job} />}
@@ -230,9 +245,15 @@ export default function ToolsPage() {
   const tab = (TABS.find((x) => x === search.get('tab')) ?? 'blend') as Tab
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
-      <div className="flex gap-1 overflow-x-auto">
+      <div className="grid grid-cols-4 gap-1" role="tablist">
         {TABS.map((x) => (
-          <button key={x} className={`btn ${tab === x ? 'border-accent text-accent' : ''}`} onClick={() => setSearch({ tab: x }, { replace: true })}>
+          <button
+            key={x}
+            role="tab"
+            aria-selected={tab === x}
+            className={`btn min-h-10 px-1 max-sm:text-[11px] ${tab === x ? 'border-accent text-accent' : ''}`}
+            onClick={() => setSearch({ tab: x }, { replace: true })}
+          >
             {t.tools[x]}
           </button>
         ))}

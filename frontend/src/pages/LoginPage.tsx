@@ -32,7 +32,7 @@ export default function LoginPage() {
         <h1 className="text-2xl font-bold text-accent">{t.appName}</h1>
         <label>
           <span className="label">{t.login.username}</span>
-          <input className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+          <input className="input" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
         </label>
         <label>
           <span className="label">{t.login.password}</span>

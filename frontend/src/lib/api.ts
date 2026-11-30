@@ -1,5 +1,6 @@
+import { t } from '../i18n/de'
 import type {
-  Asset, ImageDetail, ImageItem, Info, Job, Me, Page, Params, Preset, Preview, UserSettings,
+  Asset, ChatDetail, ChatMessage, ChatSummary, ImageDetail, ImageItem, Info, Job, Me, Page, Params, Preset, Preview, UserSettings,
 } from './types'
 
 export class ApiError extends Error {
@@ -17,7 +18,9 @@ function csrfToken(): string {
 async function ensureCsrf(): Promise<string> {
   let token = csrfToken()
   if (!token) {
-    await fetch('/api/auth/csrf', { credentials: 'same-origin' })
+    await fetch('/api/auth/csrf', { credentials: 'same-origin' }).catch(() => {
+      throw new ApiError(0, t.common.network)
+    })
     token = csrfToken()
   }
   return token
@@ -32,7 +35,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
-  const res = await fetch(`/api${url}`, { method, headers, body: payload, credentials: 'same-origin' })
+  let res: Response
+  try {
+    res = await fetch(`/api${url}`, { method, headers, body: payload, credentials: 'same-origin' })
+  } catch {
+    // fetch only rejects on network failure; its messages are English and browser-specific.
+    throw new ApiError(0, t.common.network)
+  }
   if (!res.ok) {
     let message = `Fehler ${res.status}`
     try {
@@ -42,6 +51,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     } catch {
       /* keep generic message */
     }
+    // Django's default 404 text is English ("Not Found: No Image matches …").
+    if (res.status === 404 && message.startsWith('Not Found')) message = t.common.notFound
     throw new ApiError(res.status, message)
   }
   return res.status === 204 ? (undefined as T) : res.json()
@@ -121,6 +132,14 @@ export const api = {
   emptyTrash: () => post<{ deleted: number }>('/trash/empty'),
   action: (id: number, custom_id: string, remix_prompt?: string | null, mask?: string) =>
     post<Job>(`/images/${id}/actions`, { custom_id, remix_prompt, mask }),
+
+  chats: () => get<ChatSummary[]>('/chats'),
+  createChat: () => post<ChatSummary>('/chats'),
+  chat: (id: number) => get<ChatDetail>(`/chats/${id}`),
+  deleteChat: (id: number) => request('DELETE', `/chats/${id}`),
+  sendChat: (id: number, text: string) => post<ChatMessage[]>(`/chats/${id}/messages`, { text }),
+  createFromProposal: (chatId: number, messageId: number) => post<ChatMessage>(`/chats/${chatId}/messages/${messageId}/create`),
+  chatAction: (chatId: number, image_id: number, custom_id: string) => post<ChatMessage>(`/chats/${chatId}/actions`, { image_id, custom_id }),
 
   info: () => get<Info>('/info'),
   refreshInfo: () => post<Info>('/info/refresh'),

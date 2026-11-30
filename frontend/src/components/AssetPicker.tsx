@@ -42,11 +42,12 @@ export default function AssetPicker({ label, assets, onChange, max }: {
             <img src={a.url} alt="" className="h-full w-full object-cover" />
             <button
               type="button"
+              aria-label={t.assets.remove}
               title={t.assets.remove}
-              className="absolute top-0 right-0 bg-black/70 px-1 text-xs"
+              className="absolute top-0 right-0 flex h-8 w-8 items-start justify-end"
               onClick={() => onChange(assets.filter((x) => x.id !== a.id))}
             >
-              ✕
+              <span className="rounded-bl-md bg-black/75 px-1.5 py-0.5 text-xs">✕</span>
             </button>
           </div>
         ))}
@@ -61,7 +62,17 @@ export default function AssetPicker({ label, assets, onChange, max }: {
       </div>
       {showUrl && !full && (
         <div className="mt-2 flex gap-2">
-          <input className="input" value={url} placeholder={t.assets.urlPlaceholder} onChange={(e) => setUrl(e.target.value)} />
+          <input
+            className="input"
+            type="url"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            aria-label={t.assets.url}
+            value={url}
+            placeholder={t.assets.urlPlaceholder}
+            onChange={(e) => setUrl(e.target.value)}
+          />
           <button
             type="button"
             className="btn"
@@ -101,13 +112,14 @@ function GalleryPicker({ open, onClose, onPick }: {
 }) {
   const { data } = useQuery({ queryKey: ['images', 'picker'], queryFn: () => api.images({}), enabled: open })
   return (
-    <Dialog open={open} onClose={onClose} title={t.assets.pickTitle}>
-      <div className="grid max-h-[60vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+    <Dialog open={open} onClose={onClose} title={t.assets.pickTitle} sheet>
+      {!data && <p className="pb-4 text-sm text-muted" aria-busy="true">{t.common.loading}</p>}
+      <div className="grid grid-cols-3 gap-2 pb-4 sm:max-h-[60vh] sm:grid-cols-4">
         {data?.items.map((img) =>
           img.kind === 'grid' && img.quadrants.length === 4 ? (
             <div key={img.id} className="grid grid-cols-2 gap-px overflow-hidden rounded-lg">
               {img.quadrants.map((q, i) => (
-                <button key={q} type="button" onClick={() => onPick(img.id, i + 1)}>
+                <button key={q} type="button" aria-label={t.detail.quadrant(i + 1)} onClick={() => onPick(img.id, i + 1)}>
                   <img src={q} alt="" className="aspect-square w-full object-cover hover:opacity-80" />
                 </button>
               ))}

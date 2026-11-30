@@ -56,15 +56,22 @@ function JobRow({ job }: { job: Job }) {
           <div className="line-clamp-2 text-muted" title={job.error_message}>{job.error_message}</div>
         )}
         {isOpen(job) && (
-          <div className="mt-1 h-1 overflow-hidden rounded bg-bg">
+          <div
+            className="mt-1 h-1 overflow-hidden rounded bg-bg"
+            role="progressbar"
+            aria-label={title}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={job.progress}
+          >
             <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(job.progress, 3)}%` }} />
           </div>
         )}
-        <div className="mt-1 flex gap-2">
-          {job.status === 'queued' && <button className="text-accent" onClick={() => cancel.mutate()}>{t.jobs.cancel}</button>}
-          {job.status === 'failed' && <button className="text-accent" onClick={() => retry.mutate()}>{t.jobs.retry}</button>}
-          {job.status === 'completed' && imageId && <Link className="text-accent" to={`/bild/${imageId}`}>{t.jobs.open}</Link>}
-          {job.status === 'completed' && toolTab && <Link className="text-accent" to={`/werkzeuge?tab=${toolTab}`}>{t.jobs.open}</Link>}
+        <div className="mt-1 flex flex-wrap gap-2">
+          {job.status === 'queued' && <button className="btn btn-sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>{t.jobs.cancel}</button>}
+          {job.status === 'failed' && <button className="btn btn-sm" disabled={retry.isPending} onClick={() => retry.mutate()}>{t.jobs.retry}</button>}
+          {job.status === 'completed' && imageId && <Link className="btn btn-sm text-accent" to={`/bild/${imageId}`}>{t.jobs.open}</Link>}
+          {job.status === 'completed' && toolTab && <Link className="btn btn-sm text-accent" to={`/werkzeuge?tab=${toolTab}`}>{t.jobs.open}</Link>}
         </div>
       </div>
     </div>
@@ -74,20 +81,38 @@ function JobRow({ job }: { job: Job }) {
 export default function ActiveJobs({ compact = false }: { compact?: boolean }) {
   const { data = [] } = useActiveJobs()
   const [expanded, setExpanded] = useState(false)
+  const userOpened = useRef(false)
   const open = data.filter(isOpen)
+
+  // Pages fire this after starting a job: show the tray briefly so the start is visible.
+  useEffect(() => {
+    if (!compact) return
+    let timer: ReturnType<typeof setTimeout>
+    const onStart = () => {
+      if (userOpened.current) return // the user opened it: leave it alone
+      setExpanded(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => setExpanded(false), 4000)
+    }
+    window.addEventListener('igen:job-started', onStart)
+    return () => {
+      window.removeEventListener('igen:job-started', onStart)
+      clearTimeout(timer)
+    }
+  }, [compact])
 
   if (compact) {
     if (!data.length) return null
     return (
-      <div className="border-t border-line bg-bg/95 px-3 py-2 backdrop-blur">
-        <button className="flex w-full items-center justify-between text-xs" onClick={() => setExpanded(!expanded)}>
+      <div className="border-t border-line bg-bg/95 px-3 backdrop-blur">
+        <button className="flex min-h-11 w-full items-center justify-between text-sm" aria-expanded={expanded} onClick={() => { userOpened.current = !expanded; setExpanded(!expanded) }}>
           <span>
-            {t.jobs.title}: {open.length ? `${open.length} aktiv` : 'fertig'}
+            {t.jobs.title}: {open.length ? t.jobs.active(open.length) : t.jobs.done}
             {open[0]?.status === 'running' && ` · ${open[0].progress}%`}
           </span>
-          <span>{expanded ? '▾' : '▴'}</span>
+          <span aria-hidden="true">{expanded ? '▾' : '▴'}</span>
         </button>
-        {expanded && <div className="mt-2 flex max-h-72 flex-col gap-2 overflow-y-auto">{data.map((j) => <JobRow key={j.id} job={j} />)}</div>}
+        {expanded && <div className="mb-2 flex max-h-[50dvh] flex-col gap-2 overflow-y-auto">{data.map((j) => <JobRow key={j.id} job={j} />)}</div>}
       </div>
     )
   }

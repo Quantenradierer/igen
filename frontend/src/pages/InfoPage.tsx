@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
+import Icon from '../components/Icon'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
 
@@ -32,6 +34,7 @@ export default function InfoPage() {
 
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4">
+      <Link to="/einstellungen" className="btn btn-sm self-start"><Icon name="back" className="h-4 w-4" /> {t.nav.settings}</Link>
       <div className="card">
         <div className="mb-3 flex items-center justify-between">
           <h1 className="text-lg font-semibold">{t.info.title}</h1>

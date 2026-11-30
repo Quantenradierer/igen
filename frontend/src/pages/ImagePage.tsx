@@ -1,37 +1,79 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import Dialog from '../components/Dialog'
+import Dialog, { DialogFooter } from '../components/Dialog'
+import Icon from '../components/Icon'
 import RegionEditor from '../components/RegionEditor'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
 import type { Action, ImageDetail } from '../lib/types'
 import type { CreateState } from './CreatePage'
 
-const GROUP_ORDER: Action['group'][] = ['pick', 'upscale', 'vary', 'zoom', 'pan', 'other']
+const ROWS = ['upsample', 'variation', 'reroll', 'upscale', 'vary', 'zoom', 'pan', 'other'] as const
 
-function ActionButtons({ image, onAction }: { image: ImageDetail; onAction: (a: Action) => void }) {
-  const groups = GROUP_ORDER.map((g) => image.actions.filter((a) => a.group === g)).filter((g) => g.length)
+/** MJ's "pick" group holds U1–4, V1–4 and reroll; show them as separate labelled rows. */
+function rowOf(a: Action): (typeof ROWS)[number] {
+  if (a.group !== 'pick') return a.group
+  if (a.custom_id.includes('::upsample::')) return 'upsample'
+  if (a.custom_id.includes('::variation::')) return 'variation'
+  return 'reroll'
+}
+
+function ActionButtons({ image, busy, pressed, onAction }: {
+  image: ImageDetail
+  busy: boolean
+  pressed: string | null
+  onAction: (a: Action) => void
+}) {
+  const rows = ROWS.map((r) => ({ row: r, actions: image.actions.filter((a) => rowOf(a) === r) })).filter((r) => r.actions.length)
   return (
-    <div className="flex flex-col gap-2">
-      {groups.map((actions) => (
-        <div key={actions[0].group} className="flex flex-wrap gap-2">
-          {actions.map((a) => (
-            <button
-              key={a.custom_id}
-              className={`btn ${a.used ? 'border-accent/60 text-accent' : ''}`}
-              disabled={!a.available || image.deleted}
-              title={a.available ? undefined : t.detail.soon}
-              onClick={() => onAction(a)}
-            >
-              {a.label}
-            </button>
-          ))}
+    <div className="flex flex-col gap-3">
+      {rows.map(({ row, actions }) => (
+        <div key={row} role="group" aria-label={t.detail.groups[row]}>
+          {rows.length > 1 && row !== 'reroll' && <div className="mb-1 text-xs text-muted">{t.detail.groups[row]}</div>}
+          <div className="flex flex-wrap gap-2">
+            {actions.map((a) => (
+              <button
+                key={a.custom_id}
+                className={`btn min-w-12 ${a.used ? 'border-accent/60 text-accent' : ''}`}
+                disabled={!a.available || image.deleted || busy}
+                aria-busy={pressed === a.custom_id}
+                title={!a.available ? t.detail.soon : a.used ? t.detail.used : undefined}
+                onClick={() => onAction(a)}
+              >
+                {pressed === a.custom_id ? '…' : a.label}
+                {a.used && pressed !== a.custom_id && <span aria-label={t.detail.used}>✓</span>}
+              </button>
+            ))}
+          </div>
         </div>
       ))}
     </div>
   )
 }
+
+/** Clipboard API needs a secure context (missing over plain-HTTP LAN); fall back to execCommand. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* fall through */
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  const ok = document.execCommand('copy')
+  area.remove()
+  return ok
+}
+
+const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches
 
 export default function ImagePage() {
   const id = Number(useParams().id)
@@ -41,8 +83,18 @@ export default function ImagePage() {
   const [dialog, setDialog] = useState<{ action: Action; text: string } | null>(null)
   const [region, setRegion] = useState<Action | null>(null)
   const [enlarged, setEnlarged] = useState<number | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<boolean | null>(null)
   const [actionError, setActionError] = useState('')
+  const [pressed, setPressed] = useState<string | null>(null)
+  const [started, setStarted] = useState<string | null>(null)
+  const [cooldown, setCooldown] = useState(false)
+
+  // After a job started, keep the buttons locked briefly so a double tap can't start a second paid job.
+  useEffect(() => {
+    if (!cooldown) return
+    const id = setTimeout(() => setCooldown(false), 2500)
+    return () => clearTimeout(id)
+  }, [cooldown])
 
   const refresh = (data?: ImageDetail) => {
     if (data) qc.setQueryData(['image', id], data)
@@ -52,23 +104,51 @@ export default function ImagePage() {
   const trash = useMutation({ mutationFn: () => api.trash(id), onSuccess: () => { refresh(); navigate('/galerie') } })
   const restore = useMutation({ mutationFn: () => api.restore(id), onSuccess: refresh })
   const forever = useMutation({ mutationFn: () => api.deleteForever(id), onSuccess: () => { refresh(); navigate('/papierkorb') } })
-  const reshow = useMutation({ mutationFn: () => api.show({ image_id: id }), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
+  const reshow = useMutation({
+    mutationFn: () => api.show({ image_id: id }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['jobs'] }); window.dispatchEvent(new Event('igen:job-started')) },
+  })
+  useEffect(() => {
+    if (copied === null) return
+    const timer = setTimeout(() => setCopied(null), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
   const run = useMutation({
     mutationFn: ({ action, remix, mask }: { action: Action; remix?: string | null; mask?: string }) =>
       api.action(id, action.custom_id, remix, mask),
-    onSuccess: () => { setDialog(null); setRegion(null); setActionError(''); qc.invalidateQueries({ queryKey: ['jobs'] }) },
+    onMutate: ({ action }) => setPressed(action.custom_id),
+    onSuccess: (_job, { action }) => {
+      setDialog(null)
+      setRegion(null)
+      setActionError('')
+      setStarted(action.label)
+      setCooldown(true)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+      window.dispatchEvent(new Event('igen:job-started'))
+    },
     onError: (e) => setActionError(e.message),
+    onSettled: () => setPressed(null),
   })
   const toAsset = useMutation({
     mutationFn: (role: 'images' | 'srefs') => api.assetFromImage(id, enlarged ?? undefined).then((a) => ({ role, a })),
-    onSuccess: ({ role, a }) => navigate('/', { state: { [role]: [a] } satisfies CreateState }),
+    onSuccess: ({ role, a }) => navigate('/profi', { state: { [role]: [a] } satisfies CreateState }),
   })
 
-  if (error) return <p className="text-red-400">{error.message}</p>
-  if (!image) return <p className="text-muted">…</p>
+  // In a standalone PWA there is no browser back button; history index 0 means we were opened directly.
+  const back = () => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate('/galerie'))
+  const backButton = (
+    <button className="btn btn-sm self-start" onClick={back}>
+      <Icon name="back" className="h-4 w-4" /> {t.common.back}
+    </button>
+  )
+
+  if (error) return <div className="flex flex-col gap-3">{backButton}<p className="text-red-400">{error.message}</p></div>
+  if (!image) return <p className="text-muted" aria-busy="true">{t.common.loading}</p>
 
   function onAction(action: Action) {
+    if (run.isPending || cooldown) return
     setActionError('')
+    setStarted(null)
     if (action.needs_mask) return setRegion(action)
     if (action.needs_input) return setDialog({ action, text: `${image!.prompt} --zoom 2` })
     if (action.remix) return setDialog({ action, text: image!.prompt })
@@ -78,14 +158,18 @@ export default function ImagePage() {
   const shown = enlarged && image.quadrants[enlarged - 1] ? image.quadrants[enlarged - 1] : image.url
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4 lg:flex-row">
+    <div className="mx-auto flex max-w-5xl flex-col gap-3">
+    {backButton}
+    <div className="flex flex-col gap-4 lg:flex-row">
       <div className="lg:w-3/5">
         <div className="relative overflow-hidden rounded-xl bg-panel">
           <img src={shown} alt={image.prompt} className="w-full" style={{ aspectRatio: `${image.width} / ${image.height}` }} />
           {image.kind === 'grid' && enlarged === null && (
             <div className="absolute inset-0 grid grid-cols-2 grid-rows-2">
               {[1, 2, 3, 4].map((n) => (
-                <button key={n} className="hover:bg-white/5" title={t.detail.quadrant(n)} onClick={() => setEnlarged(n)} />
+                <button key={n} className="group flex items-start justify-start p-2 hover:bg-white/5" aria-label={t.detail.quadrant(n)} onClick={() => setEnlarged(n)}>
+                  <span className="rounded bg-black/60 px-1.5 text-xs text-white/80 group-hover:text-white">{n}</span>
+                </button>
               ))}
             </div>
           )}
@@ -104,10 +188,10 @@ export default function ImagePage() {
         <div className="card flex flex-col gap-2">
           <p className="text-sm break-words">{image.prompt}</p>
           <div className="flex flex-wrap gap-2">
-            <button className="btn btn-sm" onClick={() => { navigator.clipboard.writeText(image.prompt); setCopied(true) }}>
+            <button className="btn btn-sm" onClick={() => copyText(image.prompt).then(setCopied)}>
               {copied ? t.detail.copied : t.detail.copy}
             </button>
-            <button className="btn btn-sm" onClick={() => navigate('/', { state: { text: image.prompt_original || image.prompt, params: image.params } satisfies CreateState })}>
+            <button className="btn btn-sm" onClick={() => navigate('/profi', { state: { text: image.prompt_original || image.prompt, params: image.params } satisfies CreateState })}>
               {t.detail.reuse}
             </button>
             <button className="btn btn-sm" onClick={() => favorite.mutate(!image.favorite)}>
@@ -127,6 +211,7 @@ export default function ImagePage() {
             <button className="btn btn-sm" onClick={() => toAsset.mutate('images')}>{t.detail.asImage}{enlarged ? ` (${enlarged})` : ''}</button>
             <button className="btn btn-sm" onClick={() => toAsset.mutate('srefs')}>{t.detail.asSref}{enlarged ? ` (${enlarged})` : ''}</button>
           </div>
+          {copied === false && <p className="text-xs text-red-400">{t.detail.copyFailed}</p>}
           {(image.prompt_translated || image.prompt_improved) && (
             <details className="text-xs text-muted">
               <summary className="cursor-pointer">{t.detail.original}</summary>
@@ -137,16 +222,17 @@ export default function ImagePage() {
           )}
         </div>
 
-        <div className="card">
+        <div className="card max-lg:order-first">
           <span className="label">{t.detail.actions}</span>
-          <ActionButtons image={image} onAction={onAction} />
+          <ActionButtons image={image} busy={run.isPending || cooldown} pressed={pressed} onAction={onAction} />
+          {started && <p className="mt-3 text-sm text-accent" role="status">✓ {t.detail.started(started)}</p>}
           {!image.deleted && (
-            <button className="mt-3 text-xs text-muted hover:text-accent" title={t.detail.refreshHint} disabled={reshow.isPending} onClick={() => reshow.mutate()}>
+            <button className="btn btn-sm mt-3 text-muted" title={t.detail.refreshHint} disabled={reshow.isPending || reshow.isSuccess} onClick={() => reshow.mutate()}>
               ↻ {t.detail.refreshButtons}
             </button>
           )}
+          {reshow.isSuccess && <p className="mt-1 text-xs text-accent" role="status">✓ {t.detail.started(t.detail.refreshButtons)}</p>}
           {reshow.error && <p className="mt-1 text-xs text-red-400">{reshow.error.message}</p>}
-          {run.isPending && <p className="mt-2 text-xs text-muted">…</p>}
           {actionError && !dialog && !region && <p className="mt-2 text-sm text-red-400">{actionError}</p>}
         </div>
 
@@ -176,8 +262,9 @@ export default function ImagePage() {
           </div>
         )}
       </div>
+    </div>
 
-      <Dialog open={region !== null} onClose={() => setRegion(null)} title={t.region.title} wide>
+      <Dialog open={region !== null} onClose={() => setRegion(null)} title={t.region.title} wide sheet>
         {region && (
           <RegionEditor
             src={image.url}
@@ -199,20 +286,28 @@ export default function ImagePage() {
       >
         {dialog && (
           <form
-            className="flex flex-col gap-3"
+            className="flex flex-1 flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault()
               const unchanged = dialog.text.trim() === image.prompt.trim()
               run.mutate({ action: dialog.action, remix: unchanged && !dialog.action.needs_input ? null : dialog.text })
             }}
           >
-            <textarea className="input min-h-28" value={dialog.text} onChange={(e) => setDialog({ ...dialog, text: e.target.value })} autoFocus />
+            <textarea
+              className="input min-h-28"
+              value={dialog.text}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(e) => setDialog({ ...dialog, text: e.target.value })}
+              data-autofocus={coarsePointer() ? undefined : true}
+            />
             <p className="text-xs text-muted">{dialog.action.needs_input ? t.detail.zoomHint : t.detail.remixHint}</p>
-            {actionError && <p className="text-sm text-red-400">{actionError}</p>}
-            <div className="flex justify-end gap-2">
+            {actionError && <p className="text-sm text-red-400" role="alert">{actionError}</p>}
+            <DialogFooter>
               <button type="button" className="btn" onClick={() => setDialog(null)}>{t.detail.cancel}</button>
-              <button className="btn-primary" disabled={run.isPending}>{t.detail.send}</button>
-            </div>
+              <button className="btn-primary" disabled={run.isPending}>{run.isPending ? t.create.sending : t.detail.send}</button>
+            </DialogFooter>
           </form>
         )}
       </Dialog>

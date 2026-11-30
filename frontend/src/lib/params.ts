@@ -16,7 +16,7 @@ export const ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '
 export const BASIC_FIELDS: Field[] = [
   { key: 'version', label: 'Version', type: 'select', options: opt(['7', '6.1', '6', '5.2', 'niji 6', 'niji 5']) },
   { key: 'ar', label: 'Seitenverhältnis', type: 'select', options: opt(ASPECT_RATIOS) },
-  { key: 'stylize', label: 'Stylize', type: 'number', min: 0, max: 1000, hint: '0–1000, Standard 100' },
+  { key: 'stylize', label: 'Stylize', type: 'number', min: 0, max: 1000, hint: '0–1000 (100)' },
   { key: 'chaos', label: 'Chaos', type: 'number', min: 0, max: 100, hint: '0–100' },
   { key: 'style_raw', label: 'Style raw', type: 'bool' },
 ]
@@ -34,7 +34,7 @@ export const ADVANCED_FIELDS: Field[] = [
   { key: 'no', label: 'Ohne (--no)', type: 'text', placeholder: 'z. B. Text, Rahmen' },
   { key: 'tile', label: 'Kachelbar (--tile)', type: 'bool' },
   { key: 'draft', label: 'Entwurf (--draft, v7)', type: 'bool' },
-  { key: 'raw', label: 'Weitere Parameter', type: 'text', placeholder: 'roh, z. B. --stop 80' },
+  { key: 'raw', label: 'Eigene Parameter', type: 'text', placeholder: 'z. B. --stop 80' },
 ]
 
 /** Normalise form values before sending: empty → undefined, "ja" → --p default. */
@@ -42,6 +42,7 @@ export function cleanParams(params: Params): Params {
   const out: Params = {}
   for (const [key, value] of Object.entries(params) as [keyof Params, unknown][]) {
     if (value === '' || value === undefined || value === null || value === false) continue
+    if (key === 'mode' && value === 'fast') continue // fast is the default anyway
     if (key === 'personalize' && typeof value === 'string') {
       const v = value.trim()
       if (!v) continue

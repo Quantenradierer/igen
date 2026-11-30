@@ -124,3 +124,28 @@ export const isOpen = (job: Job) => OPEN_STATUSES.includes(job.status)
 
 /** The image a finished job produced (or refreshed, for /show). */
 export const jobImageId = (job: Job): number | undefined => job.image_ids[0] ?? job.text_result?.image_id
+
+export type Proposal = {
+  prompt: string
+  summary: string
+  ar: string | null
+  style_raw: boolean
+  stylize: number | null
+  chaos: number | null
+  weird: number | null
+  no: string | null
+}
+
+export type ChatSummary = { id: number; title: string; updated_at: string }
+
+export type ChatMessage = {
+  id: number
+  role: 'user' | 'assistant' | 'result'
+  text: string
+  proposal: Proposal | null
+  ideas: string[]
+  job: Job | null
+  created_at: string
+}
+
+export type ChatDetail = ChatSummary & { messages: ChatMessage[] }

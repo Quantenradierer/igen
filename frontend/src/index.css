@@ -29,9 +29,14 @@ body {
 }
 @utility btn-sm {
   @apply px-2 py-1 text-xs;
+  /* Touch: at least 40px high tap targets. */
+  @media (pointer: coarse) {
+    @apply min-h-10 px-3;
+  }
 }
 @utility input {
-  @apply w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-accent;
+  /* 16px on phones, otherwise iOS Safari zooms in on focus. */
+  @apply w-full rounded-lg border border-line bg-bg px-3 py-2 text-base outline-none focus:border-accent md:text-sm;
 }
 @utility card {
   @apply rounded-xl border border-line bg-panel p-4;

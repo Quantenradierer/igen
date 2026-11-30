@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useMe } from '../App'
+import Icon from '../components/Icon'
 import ParamForm from '../components/ParamForm'
 import { t } from '../i18n/de'
 import { api } from '../lib/api'
@@ -16,14 +17,24 @@ function PresetRow({ preset, onSaved }: { preset: Preset | null; onSaved: () => 
     onSuccess: () => { onSaved(); if (!preset) { setName(''); setParams('') } },
   })
   const remove = useMutation({ mutationFn: () => api.deletePreset(preset!.id), onSuccess: onSaved })
+  const noAuto = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const
   const dirty = !preset || name !== preset.name || params !== preset.params
   return (
     <div>
-      <div className="flex gap-2">
-        <input className="input w-32" value={name} placeholder={t.settings.name} onChange={(e) => setName(e.target.value)} />
-        <input className="input flex-1" value={params} placeholder="--ar 16:9 --stylize 400" onChange={(e) => setParams(e.target.value)} />
+      <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+        <input className="input w-full sm:w-32" aria-label={t.settings.name} {...noAuto} value={name} placeholder={t.settings.name} onChange={(e) => setName(e.target.value)} />
+        <input className="input min-w-0 flex-1" aria-label={t.settings.presetParams} {...noAuto} value={params} placeholder="--ar 16:9 --s 400" onChange={(e) => setParams(e.target.value)} />
         {dirty && <button className="btn" disabled={!name || !params} onClick={() => save.mutate()}>{preset ? t.settings.save : t.settings.add}</button>}
-        {preset && <button className="btn text-red-300" onClick={() => remove.mutate()}>✕</button>}
+        {preset && (
+          <button
+            className="btn text-red-300"
+            aria-label={t.settings.deletePreset(preset.name)}
+            title={t.settings.deletePreset(preset.name)}
+            onClick={() => confirm(t.settings.confirmDeletePreset(preset.name)) && remove.mutate()}
+          >
+            ✕
+          </button>
+        )}
       </div>
       {save.error && <p className="text-xs text-red-400">{save.error.message}</p>}
     </div>
@@ -53,6 +64,11 @@ export default function SettingsPage() {
     mutationFn: () => api.saveSettings({ defaults: cleanParams(defaults), suffix, translate_default: translate, improve_default: improve }),
     onSuccess: (data) => qc.setQueryData(['settings'], data),
   })
+  const stored = settings.data
+  const dirty = Boolean(stored) && (
+    JSON.stringify(cleanParams(defaults)) !== JSON.stringify(cleanParams(stored!.defaults))
+    || suffix !== stored!.suffix || translate !== stored!.translate_default || improve !== stored!.improve_default
+  )
   const logout = useMutation({
     mutationFn: api.logout,
     onSuccess: () => { qc.clear(); navigate('/anmelden', { replace: true }) },
@@ -60,6 +76,13 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <Link to="/info" className="card flex items-center justify-between gap-3 hover:border-accent/60">
+        <span>
+          <span className="block font-semibold">{t.nav.info}</span>
+          <span className="text-xs text-muted">{t.settings.info}</span>
+        </span>
+        <span aria-hidden="true" className="text-muted">›</span>
+      </Link>
       <div className="card flex flex-col gap-4">
         <div>
           <h2 className="font-semibold">{t.settings.defaults}</h2>
@@ -68,7 +91,7 @@ export default function SettingsPage() {
         <ParamForm params={defaults} onChange={setDefaults} canTurbo={Boolean(me.data?.can_turbo)} />
         <label>
           <span className="label">{t.settings.suffix}</span>
-          <input className="input" value={suffix} onChange={(e) => setSuffix(e.target.value)} />
+          <input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={suffix} onChange={(e) => setSuffix(e.target.value)} />
           <span className="text-xs text-muted">{t.settings.suffixHint}</span>
         </label>
         <label className="flex items-center gap-2 text-sm">
@@ -80,8 +103,9 @@ export default function SettingsPage() {
           {t.settings.improveDefault}
         </label>
         <div className="flex items-center gap-3">
-          <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>{t.settings.save}</button>
-          {save.isSuccess && <span className="text-sm text-muted">{t.settings.saved}</span>}
+          <button className="btn-primary" disabled={save.isPending || !dirty} onClick={() => save.mutate()}>{t.settings.save}</button>
+          {dirty ? <span className="text-sm text-amber-400">{t.settings.unsaved}</span>
+            : save.isSuccess && <span className="text-sm text-muted" role="status">✓ {t.settings.saved}</span>}
           {save.error && <span className="text-sm text-red-400">{save.error.message}</span>}
         </div>
       </div>
@@ -94,7 +118,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="flex justify-between">
-        <button className="btn" onClick={() => navigate('/papierkorb')}>🗑 {t.nav.trash}</button>
+        <Link className="btn" to="/papierkorb"><Icon name="trash" className="h-4 w-4" /> {t.nav.trash}</Link>
         <button className="btn" onClick={() => logout.mutate()}>{t.settings.logout} ({me.data?.username})</button>
       </div>
     </div>

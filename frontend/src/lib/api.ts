@@ -122,6 +122,7 @@ export const api = {
   job: (id: number) => get<Job>(`/jobs/${id}`),
   cancelJob: (id: number) => post<Job>(`/jobs/${id}/cancel`),
   retryJob: (id: number) => post<Job>(`/jobs/${id}/retry`),
+  dismissJob: (id: number) => post<Job>(`/jobs/${id}/dismiss`),
 
   images: (f: ImageFilters) => get<Page<ImageItem>>(`/images${query(f)}`),
   image: (id: number) => get<ImageDetail>(`/images/${id}`),

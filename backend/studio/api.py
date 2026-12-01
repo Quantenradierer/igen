@@ -406,12 +406,21 @@ def show(request, data: ShowIn):
     return JobOut.of(_create_job(request.user, Job.Kind.SHOW, mj_job_id=mj_job_id, prompt_text=f"/show {mj_job_id}"))
 
 
+# Undismissed failures stay in the job tray this long, so a missed failure is still seen and retried.
+FAILED_VISIBLE = timedelta(days=7)
+
+
 @router.get("/jobs", response=list[JobOut])
 def list_jobs(request, active: bool = False, kind: str | None = None, limit: int = 30):
     jobs = Job.objects.filter(user=request.user).prefetch_related("images")
     if active:
-        recent = timezone.now() - timedelta(seconds=30)
-        jobs = jobs.filter(Q(status__in=Job.OPEN) | Q(finished_at__gte=recent))
+        # Open jobs, anything that just finished, and failures until the user dismisses (or retries) them.
+        now = timezone.now()
+        jobs = jobs.filter(
+            Q(status__in=Job.OPEN)
+            | Q(finished_at__gte=now - timedelta(seconds=30))
+            | Q(status=Job.Status.FAILED, dismissed_at__isnull=True, finished_at__gte=now - FAILED_VISIBLE)
+        )
     if kind:
         jobs = jobs.filter(kind=kind)
     return [JobOut.of(j) for j in jobs[: min(limit, 100)]]
@@ -443,7 +452,23 @@ def retry_job(request, job_id: int):
         "prompt_original", "prompt_translated", "prompt_improved", "prompt_text", "params", "prompt_final",
         "parent", "action_custom_id", "action_label", "remix_prompt", "mask")}
     assets = [(ja.asset, ja.role) for ja in JobAsset.objects.filter(job=old).select_related("asset")]
-    return JobOut.of(_create_job(request.user, old.kind, assets, **fields))
+    new = _create_job(request.user, old.kind, assets, **fields)
+    if old.dismissed_at is None:  # the retry replaces the failure in the job tray
+        old.dismissed_at = timezone.now()
+        old.save(update_fields=["dismissed_at"])
+    return JobOut.of(new)
+
+
+@router.post("/jobs/{job_id}/dismiss", response=JobOut)
+def dismiss_job(request, job_id: int):
+    """Hide a finished job (in practice: a failure) from the job tray."""
+    job = get_object_or_404(Job, pk=job_id, user=request.user)
+    if job.status in Job.OPEN:
+        raise HttpError(409, "Laufende Aufträge können nicht ausgeblendet werden")
+    if job.dismissed_at is None:
+        job.dismissed_at = timezone.now()
+        job.save(update_fields=["dismissed_at"])
+    return JobOut.of(job)
 
 
 # --- images --------------------------------------------------------------------
@@ -470,7 +495,7 @@ def _decode_mask(data_url: str) -> bytes:
     if coverage < 0.005:
         raise HttpError(422, "Bitte einen Bereich markieren")
     if coverage > 0.95:
-        raise HttpError(422, "Der markierte Bereich ist zu groß – nutze dafür Variieren")
+        raise HttpError(422, "Der markierte Bereich ist zu groß – nutze dafür „Leicht abwandeln“ oder „Stark abwandeln“")
     return raw
 
 

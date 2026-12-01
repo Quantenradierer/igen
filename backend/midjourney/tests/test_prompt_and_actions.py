@@ -55,19 +55,19 @@ def test_actions_from_real_components(session1):
     acts = actions.actions_for(single.components)
     labels = [a.label for a in acts]
     assert labels == [
-        "Hochskalieren (dezent)", "Hochskalieren (kreativ)", "Variieren (dezent)", "Variieren (stark)",
-        "Variieren (Bereich)", "Herauszoomen 2x", "Herauszoomen 1,5x", "Eigener Zoom", "⬅️", "➡️", "⬆️", "⬇️",
+        "Größer (Details bleiben)", "Größer (mehr Details)", "Leicht abwandeln", "Stark abwandeln",
+        "Bereich neu malen", "Mehr Umgebung (2×)", "Etwas mehr Umgebung (1,5×)", "Umgebung frei wählen", "⬅️", "➡️", "⬆️", "⬇️",
     ]
     assert not actions.is_grid(single.components)
-    assert next(a for a in acts if a.label == "Eigener Zoom").needs_input
-    region = next(a for a in acts if a.label == "Variieren (Bereich)")
+    assert next(a for a in acts if a.label == "Umgebung frei wählen").needs_input
+    region = next(a for a in acts if a.label == "Bereich neu malen")
     assert region.available and region.needs_mask and region.remix
 
 
 def test_grid_actions(session2):
     grid = next(e for d in session2 for e in ev.parse(d, CHANNEL) if isinstance(e, ev.JobResult))
     acts = actions.actions_for(grid.components)
-    assert [a.label for a in acts] == ["U1", "U2", "U3", "U4", "Neu generieren", "V1", "V2", "V3", "V4"]
+    assert [a.label for a in acts] == ["U1", "U2", "U3", "U4", "Vier neue Bilder", "V1", "V2", "V3", "V4"]
     assert actions.is_grid(grid.components)
     assert actions.pick_index(acts[5].custom_id) == 1
 

@@ -35,6 +35,7 @@ function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient()
   const cancel = useMutation({ mutationFn: () => api.cancelJob(job.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   const retry = useMutation({ mutationFn: () => api.retryJob(job.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
+  const dismiss = useMutation({ mutationFn: () => api.dismissJob(job.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   const title = job.action_label || job.prompt_text || t.kinds[job.kind]
   const imageId = jobImageId(job)
   const toolTab = job.kind === 'describe' || job.kind === 'shorten' ? job.kind : null
@@ -69,7 +70,8 @@ function JobRow({ job }: { job: Job }) {
         )}
         <div className="mt-1 flex flex-wrap gap-2">
           {job.status === 'queued' && <button className="btn btn-sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>{t.jobs.cancel}</button>}
-          {job.status === 'failed' && <button className="btn btn-sm" disabled={retry.isPending} onClick={() => retry.mutate()}>{t.jobs.retry}</button>}
+          {job.status === 'failed' && <button className="btn btn-sm" disabled={retry.isPending || dismiss.isPending} onClick={() => retry.mutate()}>{t.jobs.retry}</button>}
+          {job.status === 'failed' && <button className="btn btn-sm" disabled={retry.isPending || dismiss.isPending} onClick={() => dismiss.mutate()}>{t.jobs.dismiss}</button>}
           {job.status === 'completed' && imageId && <Link className="btn btn-sm text-accent" to={`/bild/${imageId}`}>{t.jobs.open}</Link>}
           {job.status === 'completed' && toolTab && <Link className="btn btn-sm text-accent" to={`/werkzeuge?tab=${toolTab}`}>{t.jobs.open}</Link>}
         </div>

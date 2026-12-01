@@ -103,6 +103,7 @@ class Job(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    dismissed_at = models.DateTimeField(null=True, blank=True, help_text="Fehlschlag vom Benutzer ausgeblendet")
 
     class Meta:
         ordering = ["-created_at"]

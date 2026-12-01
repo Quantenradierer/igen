@@ -117,7 +117,7 @@ def test_images_only_visible_to_owner(anna, ben):
     assert logged_in(ben).get(f"/api/images/{image.pk}").status_code == 404
     assert logged_in(ben).get("/api/images").json()["count"] == 0
     detail = logged_in(anna).get(f"/api/images/{image.pk}").json()
-    assert [a["label"] for a in detail["actions"]] == ["U1", "V1", "Variieren (Bereich)", "Eigener Zoom"]
+    assert [a["label"] for a in detail["actions"]] == ["U1", "V1", "Bereich neu malen", "Umgebung frei wählen"]
 
 
 def test_actions(anna):
@@ -150,6 +150,33 @@ def test_cancel_only_queued(anna):
     assert post(client, f"/api/jobs/{job['id']}/cancel", {}).json()["status"] == "cancelled"
     assert post(client, f"/api/jobs/{job['id']}/cancel", {}).status_code == 409
     assert post(client, f"/api/jobs/{job['id']}/retry", {}).json()["status"] == "queued"
+
+
+def test_failed_jobs_stay_in_tray_until_dismissed_or_retried(anna, ben):
+    from datetime import timedelta
+    from django.utils import timezone
+
+    client = logged_in(anna)
+    active = lambda: [j["id"] for j in client.get("/api/jobs?active=true").json()]  # noqa: E731
+    first, second, done = (Job.objects.get(pk=post(client, "/api/jobs/shorten", {"text": t}).json()["id"]) for t in "abc")
+    an_hour_ago = timezone.now() - timedelta(hours=1)
+    for job in (first, second):
+        job.fail("Kaputt")
+        job.finished_at = an_hour_ago
+        job.save()
+    Job.objects.filter(pk=done.pk).update(status=Job.Status.COMPLETED, finished_at=an_hour_ago)
+
+    assert set(active()) == {first.id, second.id}  # old successes drop out, failures stay
+
+    assert post(logged_in(ben), f"/api/jobs/{first.id}/dismiss", {}).status_code == 404
+    assert post(client, f"/api/jobs/{first.id}/dismiss", {}).status_code == 200
+    retried = post(client, f"/api/jobs/{second.id}/retry", {}).json()
+    assert set(active()) == {retried["id"]}  # dismissed failure gone, retried one replaced by its new job
+
+    assert post(client, f"/api/jobs/{retried['id']}/dismiss", {}).status_code == 409  # still open
+
+    Job.objects.filter(pk=first.pk).update(dismissed_at=None, finished_at=timezone.now() - timedelta(days=8))
+    assert first.id not in active()  # very old failures expire on their own
 
 
 def test_info_refresh_creates_single_job(anna):

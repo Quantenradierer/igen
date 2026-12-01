@@ -27,6 +27,59 @@ function actionAria(row: (typeof ROWS)[number], a: Action): string | undefined {
   return a.used ? `${a.label}${used}` : undefined
 }
 
+const ZOOM_FORMATS = ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3'] as const
+const PARAM_RE = (name: string) => new RegExp(`\\s--${name}\\s+\\S+`, 'g')
+
+/** Custom zoom without Midjourney syntax: a slider for the amount and buttons for the format. */
+function ZoomForm({ prompt, pending, error, onCancel, onSubmit }: {
+  prompt: string
+  pending: boolean
+  error: string
+  onCancel: () => void
+  onSubmit: (text: string) => void
+}) {
+  const currentAr = /--ar\s+(\S+)/.exec(prompt)?.[1] ?? null
+  const [zoom, setZoom] = useState(2)
+  const [ar, setAr] = useState<string | null>(null) // null = keep the current format
+  const [text, setText] = useState(prompt.replace(PARAM_RE('zoom'), '').replace(PARAM_RE('ar'), '').trim())
+  const build = () => {
+    const format = ar ?? currentAr
+    return `${text.trim()}${format ? ` --ar ${format}` : ''} --zoom ${zoom}`
+  }
+  return (
+    <form className="flex flex-1 flex-col gap-4" onSubmit={(e) => { e.preventDefault(); onSubmit(build()) }}>
+      <label className="flex flex-col gap-2 text-sm">
+        <span className="flex justify-between">
+          <span>{t.detail.zoomAmount}</span>
+          <span className="text-accent">{t.detail.zoomValue(zoom)}</span>
+        </span>
+        <input type="range" min={1} max={2} step={0.1} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="h-11 accent-[var(--color-accent)]" />
+      </label>
+      <fieldset className="flex flex-col gap-2 text-sm">
+        <legend className="mb-2">{t.detail.zoomFormat}</legend>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`btn btn-sm ${ar === null ? 'border-accent text-accent' : ''}`} aria-pressed={ar === null} onClick={() => setAr(null)}>
+            {t.detail.zoomKeep}{currentAr ? ` (${currentAr})` : ''}
+          </button>
+          {ZOOM_FORMATS.filter((f) => f !== currentAr).map((f) => (
+            <button key={f} type="button" className={`btn btn-sm ${ar === f ? 'border-accent text-accent' : ''}`} aria-pressed={ar === f} onClick={() => setAr(f)}>{f}</button>
+          ))}
+        </div>
+      </fieldset>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted">{t.detail.zoomPrompt}</summary>
+        <textarea className="input mt-2 min-h-24" value={text} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setText(e.target.value)} />
+      </details>
+      <p className="text-xs text-muted">{t.detail.zoomHint}</p>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      <DialogFooter>
+        <button type="button" className="btn" onClick={onCancel}>{t.detail.cancel}</button>
+        <button className="btn-primary" disabled={pending || (zoom <= 1 && ar === null)}>{pending ? t.create.sending : t.detail.send}</button>
+      </DialogFooter>
+    </form>
+  )
+}
+
 function ActionButtons({ image, busy, pressed, onAction }: {
   image: ImageDetail
   busy: boolean
@@ -38,7 +91,12 @@ function ActionButtons({ image, busy, pressed, onAction }: {
     <div className="flex flex-col gap-3">
       {rows.map(({ row, actions }) => (
         <div key={row} role="group" aria-label={t.detail.groups[row]}>
-          {rows.length > 1 && row !== 'reroll' && <div className="mb-1 text-xs text-muted">{t.detail.groups[row]}</div>}
+          {rows.length > 1 && row !== 'reroll' && (
+            <div className="mb-1 text-xs">
+              <span>{t.detail.groups[row]}</span>
+              {t.detail.groupHints[row] && <span className="block text-muted">{t.detail.groupHints[row]}</span>}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             {actions.map((a) => (
               <button
@@ -179,7 +237,7 @@ export default function ImagePage() {
     setActionError('')
     setStarted(null)
     if (action.needs_mask) return setRegion(action)
-    if (action.needs_input) return setDialog({ action, text: `${image!.prompt} --zoom 2` })
+    if (action.needs_input) return setDialog({ action, text: image!.prompt })
     if (action.remix) return setDialog({ action, text: image!.prompt })
     run.mutate({ action })
   }
@@ -314,13 +372,22 @@ export default function ImagePage() {
         onClose={() => setDialog(null)}
         title={dialog?.action.needs_input ? t.detail.zoomTitle : `${t.detail.remixTitle} – ${t.chat.actionLabel(dialog?.action.label ?? '')}`}
       >
-        {dialog && (
+        {dialog?.action.needs_input && (
+          <ZoomForm
+            prompt={image.prompt}
+            pending={run.isPending}
+            error={actionError}
+            onCancel={() => setDialog(null)}
+            onSubmit={(text) => run.mutate({ action: dialog.action, remix: text })}
+          />
+        )}
+        {dialog && !dialog.action.needs_input && (
           <form
             className="flex flex-1 flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault()
               const unchanged = dialog.text.trim() === image.prompt.trim()
-              run.mutate({ action: dialog.action, remix: unchanged && !dialog.action.needs_input ? null : dialog.text })
+              run.mutate({ action: dialog.action, remix: unchanged ? null : dialog.text })
             }}
           >
             <textarea
@@ -332,7 +399,7 @@ export default function ImagePage() {
               onChange={(e) => setDialog({ ...dialog, text: e.target.value })}
               data-autofocus={coarsePointer() ? undefined : true}
             />
-            <p className="text-xs text-muted">{dialog.action.needs_input ? t.detail.zoomHint : t.detail.remixHint}</p>
+            <p className="text-xs text-muted">{t.detail.remixHint}</p>
             {actionError && <p className="text-sm text-red-400" role="alert">{actionError}</p>}
             <DialogFooter>
               <button type="button" className="btn" onClick={() => setDialog(null)}>{t.detail.cancel}</button>
